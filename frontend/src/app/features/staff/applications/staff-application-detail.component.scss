@@ -1,0 +1,194 @@
+﻿/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements. See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership. The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+.detail-page {
+  max-width: 1100px;
+}
+
+.back-btn {
+  background: none;
+  border: none;
+  color: var(--color-primary);
+  cursor: pointer;
+  font-size: 0.875rem;
+  padding: 0;
+  margin-bottom: 1.25rem;
+}
+
+.back-btn:hover {
+  text-decoration: underline;
+}
+
+.page-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  margin-bottom: 1.5rem;
+  flex-wrap: wrap;
+}
+
+h1 {
+  font-size: 1.4rem;
+  font-weight: 700;
+  color: var(--color-text);
+  margin: 0 0 0.4rem;
+}
+
+.status-badge {
+  display: inline-block;
+  padding: 0.25rem 0.75rem;
+  border-radius: 99px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.status-DRAFT {
+  background: #f3f4f6;
+  color: #6b7280;
+}
+.status-SUBMITTED {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+.status-UNDER_REVIEW {
+  background: #fef9c3;
+  color: #a16207;
+}
+.status-APPROVED {
+  background: #dcfce7;
+  color: #15803d;
+}
+.status-REJECTED {
+  background: #fee2e2;
+  color: #dc2626;
+}
+.status-REFERRED {
+  background: #ede9fe;
+  color: #7c3aed;
+}
+.status-DISBURSED {
+  background: #d1fae5;
+  color: #065f46;
+}
+
+/* Grid */
+.detail-grid {
+  display: grid;
+  grid-template-columns: 1fr 380px;
+  gap: 1.25rem;
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .detail-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Card */
+.card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  padding: 1.25rem;
+  margin-bottom: 1.25rem;
+}
+
+.card h2 {
+  font-size: 0.9rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-text-muted);
+  margin: 0 0 1rem;
+}
+
+/* Detail list */
+.detail-list {
+  display: grid;
+  gap: 0.5rem;
+}
+.detail-list div {
+  display: flex;
+  gap: 0.5rem;
+}
+.detail-list dt {
+  font-size: 0.8rem;
+  color: var(--color-text-muted);
+  min-width: 140px;
+  flex-shrink: 0;
+}
+.detail-list dd {
+  font-size: 0.875rem;
+  color: var(--color-text);
+  font-weight: 500;
+  margin: 0;
+}
+.detail-list.factors dt {
+  min-width: 130px;
+}
+
+/* Feedback banners */
+.error-banner {
+  background: var(--color-error-bg);
+  color: var(--color-error);
+  padding: 0.65rem 0.85rem;
+  border-radius: 8px;
+  font-size: 0.875rem;
+  margin-bottom: 0.75rem;
+}
+
+.error-banner.small {
+  font-size: 0.8rem;
+}
+
+.success-banner {
+  background: #dcfce7;
+  color: #15803d;
+  padding: 0.65rem 0.85rem;
+  border-radius: 8px;
+  font-size: 0.875rem;
+  margin-bottom: 0.75rem;
+}
+
+.loading {
+  padding: 3rem;
+  text-align: center;
+  color: var(--color-text-muted);
+}
+
+.muted {
+  color: var(--color-text-muted);
+  font-size: 0.875rem;
+}
+
+.error-banner {
+  background: var(--color-error-bg);
+  color: var(--color-error);
+  padding: 0.65rem 0.85rem;
+  border-radius: 8px;
+  font-size: 0.875rem;
+  margin-bottom: 0.75rem;
+}
+.loading {
+  padding: 3rem;
+  text-align: center;
+  color: var(--color-text-muted);
+}

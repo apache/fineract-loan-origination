@@ -1,0 +1,74 @@
+<!--
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements. See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership. The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License. You may obtain a copy of the License at
+
+http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied. See the License for the
+specific language governing permissions and limitations
+under the License.
+-->
+<section class="card action-card">
+  <h2>Record Decision</h2>
+  <p class="action-context">
+    Acting as <strong>{{ displayRole }}</strong> at stage <strong>{{ currentStage }}</strong>
+  </p>
+  <div class="decision-buttons">
+    <button
+      class="decision-btn approve"
+      [class.selected]="selectedDecision === 'APPROVE'"
+      (click)="selectedDecisionChange.emit('APPROVE')"
+    >
+      ✓ Approve
+    </button>
+    <button
+      class="decision-btn refer"
+      [class.selected]="selectedDecision === 'REFER'"
+      (click)="selectedDecisionChange.emit('REFER')"
+    >
+      ↩ Refer Back
+    </button>
+    <button
+      class="decision-btn reject"
+      [class.selected]="selectedDecision === 'REJECT'"
+      (click)="selectedDecisionChange.emit('REJECT')"
+    >
+      ✗ Reject
+    </button>
+  </div>
+  <div class="field">
+    <label for="comments">Comments <span class="required">*</span></label>
+    <textarea
+      id="comments"
+      [ngModel]="comments"
+      (ngModelChange)="commentsChange.emit($event)"
+      rows="4"
+      placeholder="Mandatory — explain your decision…"
+      [class.error]="commentsError"
+    ></textarea>
+    @if (commentsError) {
+      <span class="field-error">Comments are required.</span>
+    }
+  </div>
+  @if (decisionError) {
+    <div class="error-banner small" role="alert">{{ decisionError }}</div>
+  }
+  @if (decisionSuccess) {
+    <div class="success-banner" role="status">Decision recorded successfully.</div>
+  }
+  <button
+    class="submit-decision-btn"
+    [disabled]="!selectedDecision || submitting"
+    (click)="decisionSubmit.emit()"
+  >
+    {{ submitting ? 'Submitting…' : 'Submit Decision' }}
+  </button>
+</section>

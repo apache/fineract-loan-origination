@@ -1,0 +1,132 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements. See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership. The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License. You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+.card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  padding: 1.25rem;
+  margin-bottom: 1.25rem;
+}
+.card h2 {
+  font-size: 0.9rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-text-muted);
+  margin: 0 0 1rem;
+}
+.score-display {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+  margin-bottom: 1rem;
+}
+.score-circle {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border: 3px solid;
+  flex-shrink: 0;
+}
+.risk-LOW {
+  border-color: #16a34a;
+  color: #16a34a;
+}
+.risk-MEDIUM {
+  border-color: #d97706;
+  color: #d97706;
+}
+.risk-HIGH {
+  border-color: #dc2626;
+  color: #dc2626;
+}
+.score-number {
+  font-size: 1.4rem;
+  font-weight: 700;
+  line-height: 1;
+}
+.score-label {
+  font-size: 0.65rem;
+  color: var(--color-text-muted);
+}
+.risk-label {
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+.risk-text-LOW {
+  color: #16a34a;
+}
+.risk-text-MEDIUM {
+  color: #d97706;
+}
+.risk-text-HIGH {
+  color: #dc2626;
+}
+.detail-list {
+  display: grid;
+  gap: 0.5rem;
+}
+.detail-list div {
+  display: flex;
+  gap: 0.5rem;
+}
+.detail-list dt {
+  font-size: 0.8rem;
+  color: var(--color-text-muted);
+  min-width: 130px;
+  flex-shrink: 0;
+}
+.detail-list dd {
+  font-size: 0.875rem;
+  color: var(--color-text);
+  font-weight: 500;
+  margin: 0;
+}
+.muted {
+  color: var(--color-text-muted);
+  font-size: 0.875rem;
+}
+.action-btn {
+  padding: 0.5rem 1rem;
+  border-radius: var(--radius);
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  border: none;
+}
+.action-btn.secondary {
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  color: var(--color-text);
+}
+.error-banner {
+  background: var(--color-error-bg);
+  color: var(--color-error);
+  padding: 0.65rem 0.85rem;
+  border-radius: 8px;
+  font-size: 0.875rem;
+  margin-bottom: 0.75rem;
+}
+.error-banner.small {
+  font-size: 0.8rem;
+}
