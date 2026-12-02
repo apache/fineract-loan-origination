@@ -1,0 +1,168 @@
+﻿<!--
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements. See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership. The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License. You may obtain a copy of the License at
+
+http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied. See the License for the
+specific language governing permissions and limitations
+under the License.
+-->
+<div class="detail-page">
+  <!-- Back -->
+  <button class="back-btn" (click)="goBack()">← Back to Applications</button>
+
+  @if (loading()) {
+    <div class="loading">Loading application details…</div>
+  } @else if (error()) {
+    <div class="error-banner" role="alert">{{ error() }}</div>
+  } @else if (app) {
+    <!-- Title row -->
+    <div class="page-header">
+      <div>
+        <h1>{{ app.applicationRef }}</h1>
+        <span class="status-badge" [class]="'status-' + app.status">{{ app.status }}</span>
+      </div>
+    </div>
+
+    <div class="detail-grid">
+      <!-- Left column -->
+      <div class="left-col">
+        <!-- Application info -->
+        <section class="card">
+          <h2>Loan Details</h2>
+          <dl class="detail-list">
+            <div>
+              <dt>Amount</dt>
+              <dd>{{ app.requestedAmount | number: '1.2-2' }} {{ app.currency }}</dd>
+            </div>
+            <div>
+              <dt>Purpose</dt>
+              <dd>{{ app.loanPurpose }}</dd>
+            </div>
+            <div>
+              <dt>Tenor</dt>
+              <dd>{{ app.tenorMonths ? app.tenorMonths + ' months' : '—' }}</dd>
+            </div>
+            <div>
+              <dt>Submitted</dt>
+              <dd>{{ app.submittedAt | date: 'dd MMM yyyy, HH:mm' }}</dd>
+            </div>
+            <div>
+              <dt>Last Updated</dt>
+              <dd>{{ app.updatedAt | date: 'dd MMM yyyy, HH:mm' }}</dd>
+            </div>
+            @if (app.fineractLoanId) {
+              <div>
+                <dt>Fineract Loan ID</dt>
+                <dd>{{ app.fineractLoanId }}</dd>
+              </div>
+            }
+            @if (app.disbursedAt) {
+              <div>
+                <dt>Disbursed At</dt>
+                <dd>{{ app.disbursedAt | date: 'dd MMM yyyy, HH:mm' }}</dd>
+              </div>
+            }
+          </dl>
+        </section>
+
+        <!-- Applicant info -->
+        <section class="card">
+          <h2>Applicant</h2>
+          <dl class="detail-list">
+            <div>
+              <dt>Name</dt>
+              <dd>{{ app.applicantName }}</dd>
+            </div>
+            @if (app.nationalId) {
+              <div>
+                <dt>National ID</dt>
+                <dd>{{ app.nationalId }}</dd>
+              </div>
+            }
+            @if (app.fineractClientId) {
+              <div>
+                <dt>Fineract Client ID</dt>
+                <dd>{{ app.fineractClientId }}</dd>
+              </div>
+            }
+            <!-- âœ… -->
+            @if (app.monthlyIncome !== null) {
+              <div>
+                <dt>Monthly Income</dt>
+                <dd>{{ app.monthlyIncome | number: '1.2-2' }} {{ app.currency }}</dd>
+              </div>
+            }
+            @if (app.employmentDurationMonths !== null) {
+              <div>
+                <dt>Employment</dt>
+                <dd>{{ app.employmentStatus }}</dd>
+              </div>
+            }
+            @if (app.employmentDurationMonths !== null) {
+              <div>
+                <dt>Employment Duration</dt>
+                <dd>{{ app.employmentDurationMonths }} months</dd>
+              </div>
+            }
+            @if (app.existingLoanObligations !== null) {
+              <div>
+                <dt>Existing Obligations</dt>
+                <dd>{{ app.existingLoanObligations | number: '1.2-2' }} {{ app.currency }}/mo</dd>
+              </div>
+            }
+          </dl>
+        </section>
+
+        @if (app.status === 'SUBMITTED' || app.creditScore) {
+          <los-credit-score
+            [score]="app.creditScore"
+            [startingReview]="startingReview()"
+            [reviewError]="reviewError()"
+            (startReview)="startReview()"
+          />
+        }
+      </div>
+
+      <!-- Right column -->
+      <div class="right-col">
+        @if (canDecide) {
+          <los-approval-actions
+            [displayRole]="displayRole"
+            [currentStage]="currentStage"
+            [selectedDecision]="selectedDecision()"
+            (selectedDecisionChange)="selectedDecision.set($event)"
+            [comments]="comments"
+            (commentsChange)="comments = $event"
+            [commentsError]="commentsError()"
+            [decisionError]="decisionError()"
+            [decisionSuccess]="decisionSuccess()"
+            [submitting]="submitting()"
+            (decisionSubmit)="submitDecision()"
+          />
+        }
+
+        <los-approval-history [stages]="app.approvalStages" />
+
+        @if (app.status === 'APPROVED' || app.fineractLoanId || app.fineractIntegrationStatus) {
+          <los-fineract-integration
+            [application]="app"
+            [disbursing]="disbursing()"
+            [disburseError]="disburseError()"
+            [disburseSuccess]="disburseSuccess()"
+            (disburse)="triggerDisbursement()"
+          />
+        }
+      </div>
+    </div>
+  }
+</div>
