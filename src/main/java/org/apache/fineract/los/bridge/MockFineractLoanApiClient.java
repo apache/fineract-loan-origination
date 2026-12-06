@@ -20,11 +20,24 @@
 package org.apache.fineract.los.bridge;
 
 import jakarta.annotation.PostConstruct;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.fineract.los.bridge.dto.FineractLoanApplicationTemplateResponse;
 import org.apache.fineract.los.bridge.dto.FineractLoanCreateRequest;
 import org.apache.fineract.los.bridge.dto.FineractLoanCreateResponse;
+import org.apache.fineract.los.bridge.dto.FineractLoanDetailsResponse;
+import org.apache.fineract.los.bridge.dto.FineractLoanProductResponse;
+import org.apache.fineract.los.bridge.dto.FineractLoanProductTemplateResponse;
 import org.apache.fineract.los.bridge.dto.FineractLoanRequest;
 import org.apache.fineract.los.bridge.dto.FineractLoanResponse;
+import org.apache.fineract.los.bridge.dto.FineractLoanTransactionResponse;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -46,6 +59,7 @@ public class MockFineractLoanApiClient implements FineractLoanApiClient {
 
   private static final long MOCK_OFFICE_ID = 1L;
   private final JdbcTemplate jdbcTemplate;
+  private final Map<Long, FineractLoanDetailsResponse> mockLoans = new ConcurrentHashMap<>();
 
   public MockFineractLoanApiClient(final JdbcTemplate jdbcTemplate) {
     this.jdbcTemplate = jdbcTemplate;
@@ -70,6 +84,35 @@ public class MockFineractLoanApiClient implements FineractLoanApiClient {
         request.getPrincipal(),
         fakeLoanId);
 
+    final FineractLoanDetailsResponse loan = new FineractLoanDetailsResponse();
+    loan.setId(fakeLoanId);
+    loan.setClientId(request.getClientId());
+    loan.setLoanProductId(request.getProductId());
+    loan.setPrincipal(request.getPrincipal());
+    loan.setExternalId(request.getExternalId());
+    loan.setLoanTermFrequency(request.getLoanTermFrequency());
+    loan.setLoanTermFrequencyType(codeValue(request.getLoanTermFrequencyType()));
+    loan.setNumberOfRepayments(request.getNumberOfRepayments());
+    loan.setRepaymentEvery(request.getRepaymentEvery());
+    loan.setRepaymentFrequencyType(codeValue(request.getRepaymentFrequencyType()));
+    loan.setInterestRatePerPeriod(request.getInterestRatePerPeriod());
+    loan.setInterestRateFrequencyType(codeValue(request.getInterestRateFrequencyType()));
+    loan.setAmortizationType(codeValue(request.getAmortizationType()));
+    loan.setInterestType(codeValue(request.getInterestType()));
+    loan.setInterestCalculationPeriodType(codeValue(request.getInterestCalculationPeriodType()));
+    loan.setTransactionProcessingStrategyCode(request.getTransactionProcessingStrategyCode());
+    final org.apache.fineract.los.bridge.dto.FineractCurrencyData currency =
+        new org.apache.fineract.los.bridge.dto.FineractCurrencyData();
+    currency.setCode(request.getCurrencyCode());
+    currency.setDecimalPlaces(request.getDigitsAfterDecimal());
+    currency.setInMultiplesOf(
+        request.getInMultiplesOf() == null ? null : request.getInMultiplesOf().longValue());
+    loan.setCurrency(currency);
+    loan.setStatus(
+        status("loanStatusType.submitted.and.pending.approval", "Submitted and pending approval"));
+    loan.setTransactions(new ArrayList<>());
+    mockLoans.put(fakeLoanId, loan);
+
     return FineractLoanCreateResponse.builder()
         .officeId(MOCK_OFFICE_ID)
         .clientId(request.getClientId())
@@ -85,6 +128,10 @@ public class MockFineractLoanApiClient implements FineractLoanApiClient {
         loanId,
         request.getApprovedOnDate());
 
+    final FineractLoanDetailsResponse loan = mockLoans.get(loanId);
+    if (loan != null) {
+      loan.setStatus(status("loanStatusType.approved", "Approved"));
+    }
     return FineractLoanResponse.builder().loanId(loanId).resourceId(loanId).build();
   }
 
@@ -95,6 +142,136 @@ public class MockFineractLoanApiClient implements FineractLoanApiClient {
         loanId,
         request.getActualDisbursementDate());
 
+    final FineractLoanDetailsResponse loan = mockLoans.get(loanId);
+    if (loan != null) {
+      loan.setStatus(status("loanStatusType.active", "Active"));
+      final FineractLoanTransactionResponse transaction = new FineractLoanTransactionResponse();
+      transaction.setId(loanId);
+      transaction.setAmount(request.getTransactionAmount());
+      transaction.setExternalId(request.getExternalId());
+      final LocalDate disbursementDate =
+          LocalDate.parse(
+              request.getActualDisbursementDate(),
+              DateTimeFormatter.ofPattern("dd MMMM yyyy", Locale.ENGLISH));
+      transaction.setDate(
+          List.of(
+              disbursementDate.getYear(),
+              disbursementDate.getMonthValue(),
+              disbursementDate.getDayOfMonth()));
+      transaction.setType(status("loanTransactionType.disbursement", "Disbursement"));
+      transaction.getType().setDisbursement(true);
+      loan.getTransactions().add(transaction);
+    }
     return FineractLoanResponse.builder().loanId(loanId).resourceId(loanId).build();
+  }
+
+  @Override
+  public FineractLoanProductResponse getLoanProductById(final Long productId) {
+    final FineractLoanProductResponse product = new FineractLoanProductResponse();
+    product.setId(productId);
+    product.setCurrency(mockCurrency());
+    product.setMinPrincipal(new java.math.BigDecimal("1"));
+    product.setMaxPrincipal(new java.math.BigDecimal("1000000"));
+    product.setMinLoanTermFrequency(1);
+    product.setMaxLoanTermFrequency(120);
+    product.setLoanTermFrequencyType(codeValue(2));
+    product.setRepaymentEvery(1);
+    product.setNumberOfRepayments(12);
+    product.setRepaymentFrequencyType(codeValue(2));
+    product.setInterestRatePerPeriod(new java.math.BigDecimal("12"));
+    product.setInterestRateFrequencyType(codeValue(2));
+    product.setAmortizationType(codeValue(1));
+    product.setInterestType(codeValue(0));
+    product.setInterestCalculationPeriodType(codeValue(1));
+    product.setTransactionProcessingStrategyCode("mifos-standard-strategy");
+    product.setIsInterestRecalculationEnabled(false);
+    product.setMultiDisburseLoan(false);
+    return product;
+  }
+
+  @Override
+  public FineractLoanProductTemplateResponse getLoanProductTemplate() {
+    return new FineractLoanProductTemplateResponse();
+  }
+
+  @Override
+  public FineractLoanApplicationTemplateResponse getLoanApplicationTemplate(
+      final Long clientId, final Long productId) {
+    final FineractLoanApplicationTemplateResponse template =
+        new FineractLoanApplicationTemplateResponse();
+    template.setClientId(clientId);
+    template.setProductId(productId);
+    template.setCurrency(mockCurrency());
+    template.setMinPrincipal(new java.math.BigDecimal("1"));
+    template.setMaxPrincipal(new java.math.BigDecimal("1000000"));
+    template.setMinLoanTermFrequency(1);
+    template.setMaxLoanTermFrequency(120);
+    template.setLoanTermFrequencyType(codeValue(2));
+    template.setRepaymentEvery(1);
+    template.setNumberOfRepayments(12);
+    template.setRepaymentFrequencyType(codeValue(2));
+    template.setInterestRatePerPeriod(new java.math.BigDecimal("12"));
+    template.setInterestRateFrequencyType(codeValue(2));
+    template.setAmortizationType(codeValue(1));
+    template.setInterestType(codeValue(0));
+    template.setInterestCalculationPeriodType(codeValue(1));
+    template.setTransactionProcessingStrategyCode("mifos-standard-strategy");
+    template.setIsInterestRecalculationEnabled(false);
+    return template;
+  }
+
+  @Override
+  public FineractLoanDetailsResponse getLoan(final Long loanId) {
+    final FineractLoanDetailsResponse loan = mockLoans.get(loanId);
+    if (loan == null) {
+      throw new IllegalArgumentException("No mock loan exists for the requested ID");
+    }
+    return loan;
+  }
+
+  @Override
+  public Optional<FineractLoanDetailsResponse> getLoanByExternalReference(
+      final String externalReference) {
+    return mockLoans.values().stream()
+        .filter(loan -> externalReference.equals(loan.getExternalId()))
+        .findFirst();
+  }
+
+  @Override
+  public List<FineractLoanTransactionResponse> getLoanTransactions(final Long loanId) {
+    return List.copyOf(getLoan(loanId).getTransactions());
+  }
+
+  @Override
+  public Optional<FineractLoanTransactionResponse> getLoanTransactionByExternalId(
+      final Long loanId, final String externalTransactionId) {
+    return getLoan(loanId).getTransactions().stream()
+        .filter(transaction -> externalTransactionId.equals(transaction.getExternalId()))
+        .findFirst();
+  }
+
+  private static org.apache.fineract.los.bridge.dto.FineractCodeValue status(
+      final String code, final String value) {
+    final org.apache.fineract.los.bridge.dto.FineractCodeValue status =
+        new org.apache.fineract.los.bridge.dto.FineractCodeValue();
+    status.setCode(code);
+    status.setValue(value);
+    return status;
+  }
+
+  private static org.apache.fineract.los.bridge.dto.FineractCodeValue codeValue(final Integer id) {
+    final org.apache.fineract.los.bridge.dto.FineractCodeValue value =
+        new org.apache.fineract.los.bridge.dto.FineractCodeValue();
+    value.setId(id == null ? null : id.longValue());
+    return value;
+  }
+
+  private static org.apache.fineract.los.bridge.dto.FineractCurrencyData mockCurrency() {
+    final org.apache.fineract.los.bridge.dto.FineractCurrencyData currency =
+        new org.apache.fineract.los.bridge.dto.FineractCurrencyData();
+    currency.setCode("USD");
+    currency.setDecimalPlaces(2);
+    currency.setInMultiplesOf(1L);
+    return currency;
   }
 }

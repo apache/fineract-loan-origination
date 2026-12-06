@@ -41,7 +41,12 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @SpringBootTest
 @Testcontainers
 @ActiveProfiles("test")
-@TestPropertySource(properties = {"los.deployment.environment=test", "spring.flyway.target=9"})
+@TestPropertySource(
+    properties = {
+      "los.deployment.environment=test",
+      "spring.flyway.target=9",
+      "spring.jpa.hibernate.ddl-auto=none"
+    })
 class MockFineractLoanIdMigrationIT {
 
   private static final long EXISTING_FINERACT_LOAN_ID = 123456L;

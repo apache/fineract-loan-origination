@@ -19,353 +19,851 @@
 
 package org.apache.fineract.los.bridge;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.util.HexFormat;
+import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.fineract.los.bridge.dto.FineractLoanApplicationTemplateResponse;
 import org.apache.fineract.los.bridge.dto.FineractLoanCreateRequest;
 import org.apache.fineract.los.bridge.dto.FineractLoanCreateResponse;
+import org.apache.fineract.los.bridge.dto.FineractLoanDetailsResponse;
+import org.apache.fineract.los.bridge.dto.FineractLoanProductResponse;
 import org.apache.fineract.los.bridge.dto.FineractLoanRequest;
+import org.apache.fineract.los.bridge.dto.FineractLoanTransactionResponse;
+import org.apache.fineract.los.config.CorrelationIdFilter;
 import org.apache.fineract.los.domain.ApplicantProfile;
+import org.apache.fineract.los.domain.DisbursementOperation;
+import org.apache.fineract.los.domain.DisbursementOperationAttempt;
 import org.apache.fineract.los.domain.LoanApplication;
-import org.apache.fineract.los.domain.enums.FineractIntegrationStatus;
+import org.apache.fineract.los.domain.enums.DisbursementErrorClassification;
+import org.apache.fineract.los.domain.enums.DisbursementLeaseMode;
+import org.apache.fineract.los.domain.enums.DisbursementOperationState;
+import org.apache.fineract.los.domain.enums.DisbursementOperationStep;
 import org.apache.fineract.los.domain.enums.LoanApplicationStatus;
 import org.apache.fineract.los.exception.ApplicantProfileNotFoundException;
 import org.apache.fineract.los.exception.ApplicationNotFoundException;
 import org.apache.fineract.los.exception.DisbursementNotAllowedException;
+import org.apache.fineract.los.exception.FineractErrorClassification;
 import org.apache.fineract.los.exception.FineractIntegrationException;
-import org.apache.fineract.los.exception.LosErrorConstants;
 import org.apache.fineract.los.repository.ApplicantProfileRepository;
 import org.apache.fineract.los.repository.LoanApplicationRepository;
-import org.apache.fineract.los.statemachine.LoanOriginationStateMachine;
+import org.slf4j.MDC;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.client.RestClientException;
 
-/**
- * The disbursement bridge — the integration point between the external LOS and Apache Fineract's
- * existing loan module.
- *
- * <p>Orchestrates the complete Fineract loan lifecycle:
- *
- * <p>Create loan via POST /loans Approve loan via POST /loans/{id}?command=approve Disburse loan
- * via POST /loans/{id}?command=disburse
- *
- * <p>Only after successful disbursement does the LOS application transition to DISBURSED status.
- *
- * <p>Idempotency: uses {@code fineractIntegrationStatus} to track progress and prevent duplicate
- * operations. If a loan is already created, approval can be retried. If already approved,
- * disbursement can be retried. This prevents duplicate loan creation even if the orchestration is
- * called multiple times.
- *
- * <p>Transaction boundaries: external Fineract HTTP calls are isolated from database transactions
- * to avoid holding locks during network operations. Local state changes are persisted in separate
- * transactions after each successful Fineract operation.
- */
+/** Recoverable, tenant-scoped orchestration for the Fineract create/approve/disburse lifecycle. */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class DisbursementBridgeService {
 
-  private static final DateTimeFormatter FINERACT_DATE_FORMAT =
+  private static final int LEASE_SECONDS = 90;
+  private static final DateTimeFormatter DATE_FORMAT =
       DateTimeFormatter.ofPattern("dd MMMM yyyy", Locale.ENGLISH);
 
-  private final LoanApplicationRepository loanApplicationRepository;
-  private final ApplicantProfileRepository applicantProfileRepository;
-  private final FineractLoanApiClient fineractLoanApiClient;
-  private final FineractClientProperties fineractClientProperties;
-  private final LoanOriginationStateMachine stateMachine;
+  private final LoanApplicationRepository applicationRepository;
+  private final ApplicantProfileRepository profileRepository;
+  private final FineractLoanApiClient fineract;
+  private final FineractClientProperties properties;
+  private final DisbursementOperationPersistence persistence;
+  private final ObjectMapper objectMapper;
 
-  /**
-   * Orchestrates the complete Fineract loan lifecycle for an APPROVED LOS application.
-   *
-   * <p>This method is idempotent: it can be called multiple times and will resume from the last
-   * successful state. If the loan is already created, it skips creation and proceeds to approval.
-   * If already approved, it proceeds directly to disbursement.
-   *
-   * @param applicationRef human-readable application reference
-   * @param tenantId institution identifier
-   * @return the Fineract loan ID after successful disbursement
-   */
-  @Transactional
+  /** Preserves the staff route contract: a verified operation returns the Fineract loan ID. */
   public Long executeFullDisbursement(final String applicationRef, final String tenantId) {
-
     final LoanApplication application = loadApplication(applicationRef, tenantId);
+    final DisbursementOperation existing = persistence.find(application.getId(), tenantId);
+    if (existing != null && existing.getOperationState() == DisbursementOperationState.COMPLETED) {
+      return existing.getFineractLoanId();
+    }
+    if (existing != null
+        && (existing.getOperationState() == DisbursementOperationState.FAILED
+            || existing.getOperationState()
+                == DisbursementOperationState.OPERATOR_ACTION_REQUIRED)) {
+      throw new IllegalStateException(
+          "Disbursement operation requires operator review before it can continue.");
+    }
     validateApproved(application);
+    final ApplicantProfile profile =
+        profileRepository
+            .findByApplication(application)
+            .orElseThrow(() -> new ApplicantProfileNotFoundException(applicationRef, tenantId));
+    if (profile.getFineractClientId() == null || application.getFineractLoanProductId() == null) {
+      throw new DisbursementNotAllowedException(
+          "An approved application must have a Fineract client and selected loan product.");
+    }
 
-    final ApplicantProfile profile = loadProfile(application, applicationRef, tenantId);
-    validateFineractLinkage(application, profile);
+    if (existing == null
+        && (application.getFineractLoanId() != null
+            || application.getFineractIntegrationStatus() != null)) {
+      final DisbursementOperation legacyOperation = persistence.getOrCreate(application);
+      final UUID legacyOwner = UUID.randomUUID();
+      if (persistence.claimInitial(
+          legacyOperation.getId(), legacyOperation.getTenantId(), legacyOwner, LEASE_SECONDS)) {
+        final DisbursementOperation claimed = persistence.find(application.getId(), tenantId);
+        final DisbursementOperationAttempt attempt =
+            persistence.startAttempt(
+                claimed, legacyOwner, DisbursementLeaseMode.EXECUTE_STEP, null);
+        persistence.operatorActionRequired(
+            claimed,
+            legacyOwner,
+            attempt,
+            null,
+            DisbursementErrorClassification.UNKNOWN,
+            null,
+            application.getFineractLoanId(),
+            null);
+      }
+      throw new IllegalStateException(
+          "Existing Fineract linkage requires operator reconciliation before automated disbursement.");
+    }
+    persistence.getOrCreate(application);
+    final UUID requestOwner = UUID.randomUUID();
+    for (int stepCount = 0; stepCount < 7; stepCount++) {
+      final DisbursementOperation operation = persistence.find(application.getId(), tenantId);
+      if (operation == null) {
+        throw new IllegalStateException("Disbursement operation is unavailable.");
+      }
+      if (operation.getOperationState() == DisbursementOperationState.COMPLETED) {
+        return operation.getFineractLoanId();
+      }
+      if (operation.getOperationState() == DisbursementOperationState.FAILED
+          || operation.getOperationState() == DisbursementOperationState.OPERATOR_ACTION_REQUIRED) {
+        throw new IllegalStateException(
+            "Disbursement operation requires operator review before it can continue.");
+      }
 
-    // Step 1: Create loan if not already created
-    if (application.getFineractIntegrationStatus() == null) {
-      createLoan(application, profile);
+      final DisbursementLeaseMode mode = claim(operation, requestOwner);
+      final DisbursementOperation claimed = persistence.find(application.getId(), tenantId);
+      final DisbursementOperationAttempt attempt =
+          persistence.startAttempt(claimed, requestOwner, mode, attemptIntentHash(claimed, mode));
+      log.info(
+          "Disbursement operation claimed operationId={} tenantId={} state={} step={} mode={} fencingToken={} correlationId={}",
+          claimed.getId(),
+          claimed.getTenantId(),
+          claimed.getOperationState(),
+          claimed.getCurrentStep(),
+          mode,
+          claimed.getFencingToken(),
+          MDC.get(CorrelationIdFilter.MDC_KEY));
+      if (mode == DisbursementLeaseMode.RECONCILE_ONLY) {
+        reconcile(claimed, requestOwner, attempt, profile, application);
+      } else {
+        executeStep(claimed, requestOwner, attempt, profile, application);
+      }
+    }
+    final DisbursementOperation finalOperation = persistence.find(application.getId(), tenantId);
+    if (finalOperation != null
+        && finalOperation.getOperationState() == DisbursementOperationState.COMPLETED) {
+      return finalOperation.getFineractLoanId();
+    }
+    throw new IllegalStateException("Disbursement operation remains in progress.");
+  }
+
+  private DisbursementLeaseMode claim(final DisbursementOperation operation, final UUID owner) {
+    final boolean claimed;
+    if (operation.getOperationState() == DisbursementOperationState.READY) {
+      claimed =
+          persistence.claimInitial(
+              operation.getId(), operation.getTenantId(), owner, LEASE_SECONDS);
+      if (claimed) {
+        return DisbursementLeaseMode.EXECUTE_STEP;
+      }
+    } else if (operation.getOperationState() == DisbursementOperationState.IN_PROGRESS
+        && operation.getLeaseOwner() == null) {
+      claimed =
+          persistence.claimNext(
+              operation.getId(),
+              operation.getTenantId(),
+              operation.getCurrentStep(),
+              owner,
+              LEASE_SECONDS);
+      if (claimed) {
+        return DisbursementLeaseMode.EXECUTE_STEP;
+      }
+    }
+    if (operation.getOperationState() == DisbursementOperationState.IN_PROGRESS
+        || operation.getOperationState() == DisbursementOperationState.RECOVERY_REQUIRED) {
+      if (persistence.claimForReconciliation(
+          operation.getId(),
+          operation.getTenantId(),
+          operation.getCurrentStep(),
+          owner,
+          LEASE_SECONDS)) {
+        return DisbursementLeaseMode.RECONCILE_ONLY;
+      }
+    }
+    throw new IllegalStateException(
+        "Disbursement operation is already leased or cannot be claimed in its current state.");
+  }
+
+  private void executeStep(
+      final DisbursementOperation operation,
+      final UUID owner,
+      final DisbursementOperationAttempt attempt,
+      final ApplicantProfile profile,
+      final LoanApplication application) {
+    try {
+      switch (operation.getCurrentStep()) {
+        case VALIDATE_PRODUCT ->
+            validateProduct(operation, owner, attempt, profile, application, false);
+        case CREATE_LOAN -> createLoan(operation, owner, attempt, profile);
+        case APPROVE_LOAN -> approveLoan(operation, owner, attempt);
+        case DISBURSE_LOAN -> disburseLoan(operation, owner, attempt);
+        case VERIFY_DISBURSEMENT ->
+            verifyAndComplete(
+                operation, owner, attempt, false, application, profile.getFineractClientId());
+      }
+    } catch (FineractIntegrationException exception) {
+      handleIntegrationFailure(operation, owner, attempt, exception);
+      throw exception;
+    } catch (IllegalArgumentException exception) {
+      if (operation.getCurrentStep() != DisbursementOperationStep.VALIDATE_PRODUCT) {
+        throw exception;
+      }
+      persistence.definitiveFailure(
+          operation,
+          owner,
+          attempt,
+          null,
+          DisbursementErrorClassification.UPSTREAM_VALIDATION,
+          null);
+      throw new DisbursementNotAllowedException(
+          "Fineract product terms are incompatible with the approved application: "
+              + exception.getMessage());
+    }
+  }
+
+  private void validateProduct(
+      final DisbursementOperation operation,
+      final UUID owner,
+      final DisbursementOperationAttempt attempt,
+      final ApplicantProfile profile,
+      final LoanApplication application,
+      final boolean reconciliation) {
+    final FineractLoanProductResponse product =
+        fineract.getLoanProductById(application.getFineractLoanProductId());
+    final FineractLoanApplicationTemplateResponse template =
+        fineract.getLoanApplicationTemplate(
+            profile.getFineractClientId(), application.getFineractLoanProductId());
+    final ValidatedLoanTermsSnapshot snapshot =
+        LoanProductTermsValidator.validate(
+            application,
+            profile.getFineractClientId(),
+            operation.getExternalReference(),
+            product,
+            template);
+    final FineractLoanCreateRequest request =
+        LoanProductTermsValidator.toRequest(
+            snapshot,
+            profile.getFineractClientId(),
+            properties.getLocale(),
+            properties.getDateFormat());
+    final String snapshotJson = serialize(snapshot);
+    if (reconciliation) {
+      persistence.validationReconciled(
+          operation, owner, attempt, snapshotJson, sha256(serialize(request)));
     } else {
-      log.info(
-          "Fineract loan already created for applicationRef={} with status={}, skipping creation",
-          applicationRef,
-          application.getFineractIntegrationStatus());
+      persistence.validationSucceeded(
+          operation, owner, attempt, snapshotJson, sha256(serialize(request)));
     }
-
-    // Step 2: Approve loan if not already approved
-    if (application.getFineractIntegrationStatus() == FineractIntegrationStatus.LOAN_CREATED) {
-      approveLoan(application);
-    } else if (application.getFineractIntegrationStatus() == FineractIntegrationStatus.LOAN_APPROVED
-        || application.getFineractIntegrationStatus() == FineractIntegrationStatus.LOAN_DISBURSED) {
-      log.info(
-          "Fineract loan already approved for applicationRef={} with status={}, skipping approval",
-          applicationRef,
-          application.getFineractIntegrationStatus());
-    }
-
-    // Step 3: Disburse loan if not already disbursed
-    if (application.getFineractIntegrationStatus() == FineractIntegrationStatus.LOAN_APPROVED) {
-      disburseLoan(application);
-    } else if (application.getFineractIntegrationStatus()
-        == FineractIntegrationStatus.LOAN_DISBURSED) {
-      log.info(
-          "Fineract loan already disbursed for applicationRef={}, idempotent completion",
-          applicationRef);
-    }
-
-    // Only after all three steps succeed does the LOS status become DISBURSED
-    if (application.getStatus() != LoanApplicationStatus.DISBURSED) {
-      stateMachine.transition(application, LoanApplicationStatus.DISBURSED);
-      loanApplicationRepository.save(application);
-
-      log.info(
-          "LOS application transitioned to DISBURSED: applicationRef={} fineractLoanId={}",
-          applicationRef,
-          application.getFineractLoanId());
-    }
-
-    return application.getFineractLoanId();
   }
 
-  /**
-   * Step 1: Creates the Fineract loan via POST /loans.
-   *
-   * <p>Transaction boundary: Fineract HTTP call is made outside of any transaction, then local
-   * state is persisted in a new transaction.
-   */
-  private void createLoan(final LoanApplication application, final ApplicantProfile profile) {
-    final FineractLoanCreateRequest request = buildCreateRequest(application, profile);
-
-    log.info(
-        "Creating Fineract loan for applicationRef={} clientId={} productId={} principal={}",
-        application.getApplicationRef(),
-        request.getClientId(),
-        request.getProductId(),
-        request.getPrincipal());
-
-    final FineractLoanCreateResponse response;
+  private void createLoan(
+      final DisbursementOperation operation,
+      final UUID owner,
+      final DisbursementOperationAttempt attempt,
+      final ApplicantProfile profile) {
+    final ValidatedLoanTermsSnapshot snapshot = snapshot(operation);
+    final FineractLoanCreateRequest request =
+        LoanProductTermsValidator.toRequest(
+            snapshot,
+            profile.getFineractClientId(),
+            properties.getLocale(),
+            properties.getDateFormat());
+    requireRequestHash(operation, request);
+    final FineractLoanCreateResponse created = fineract.createLoan(request);
+    if (created == null || created.getLoanId() == null || created.getLoanId() <= 0) {
+      throw new IllegalStateException("Fineract create response did not identify a loan.");
+    }
+    final FineractLoanDetailsResponse remoteLoan = fineract.getLoan(created.getLoanId());
     try {
-      response = fineractLoanApiClient.createLoan(request);
-    } catch (final RestClientException ex) {
-      log.error(
-          "Fineract loan creation failed for applicationRef={}. Payload: clientId={} productId={} principal={} tenorMonths={} strategyCode={} error={}",
-          application.getApplicationRef(),
-          request.getClientId(),
-          request.getProductId(),
-          request.getPrincipal(),
-          request.getLoanTermFrequency(),
-          request.getTransactionProcessingStrategyCode(),
-          ex.getMessage());
-      application.setFineractIntegrationStatus(FineractIntegrationStatus.FAILED);
-      loanApplicationRepository.save(application);
-      throw new FineractIntegrationException(
-          application.getApplicationRef(), FineractIntegrationException.Operation.CREATE_LOAN, ex);
+      verifyCreatedLoan(remoteLoan, snapshot, profile.getFineractClientId());
+    } catch (IllegalStateException mismatch) {
+      persistence.operatorActionRequired(
+          operation,
+          owner,
+          attempt,
+          null,
+          DisbursementErrorClassification.UNKNOWN,
+          null,
+          created.getLoanId(),
+          null);
+      throw mismatch;
     }
-
-    application.setFineractLoanId(response.getLoanId());
-    application.setFineractIntegrationStatus(FineractIntegrationStatus.LOAN_CREATED);
-    loanApplicationRepository.save(application);
-
-    log.info(
-        "Fineract loan created: applicationRef={} fineractLoanId={}",
-        application.getApplicationRef(),
-        response.getLoanId());
+    persistence.executionStepSucceeded(operation, owner, attempt, created.getLoanId());
   }
 
-  /**
-   * Step 2: Approves the Fineract loan via POST /loans/{id}?command=approve.
-   *
-   * <p>Requires the loan to already exist (fineractLoanId must be populated).
-   */
-  private void approveLoan(final LoanApplication application) {
-    final Long loanId = application.getFineractLoanId();
-    if (loanId == null) {
-      throw new IllegalStateException(
-          String.format(
-              "Cannot approve Fineract loan for applicationRef=%s: fineractLoanId is null",
-              application.getApplicationRef()));
-    }
-
-    final String today = LocalDate.now().format(FINERACT_DATE_FORMAT);
-    final FineractLoanRequest request =
-        FineractLoanRequest.builder()
-            .approvedOnDate(today)
-            .locale(fineractClientProperties.getLocale())
-            .dateFormat(fineractClientProperties.getDateFormat())
-            .build();
-
-    log.info(
-        "Approving Fineract loan: applicationRef={} fineractLoanId={} approvedOnDate={}",
-        application.getApplicationRef(),
+  private void approveLoan(
+      final DisbursementOperation operation,
+      final UUID owner,
+      final DisbursementOperationAttempt attempt) {
+    final Long loanId = requiredLoanId(operation);
+    final String approvedOnDate = snapshot(operation).expectedDisbursementDate();
+    fineract.approveLoan(
         loanId,
-        today);
-
-    try {
-      fineractLoanApiClient.approveLoan(loanId, request);
-    } catch (final RestClientException ex) {
-      log.error(
-          "Fineract loan approval failed for applicationRef={} fineractLoanId={}",
-          application.getApplicationRef(),
-          loanId,
-          ex);
-      application.setFineractIntegrationStatus(FineractIntegrationStatus.FAILED);
-      loanApplicationRepository.save(application);
-      throw new FineractIntegrationException(
-          application.getApplicationRef(), FineractIntegrationException.Operation.APPROVE_LOAN, ex);
+        FineractLoanRequest.builder()
+            .approvedOnDate(approvedOnDate)
+            .locale(properties.getLocale())
+            .dateFormat(properties.getDateFormat())
+            .build());
+    final FineractLoanDetailsResponse loan = fineract.getLoan(loanId);
+    if (!isApproved(loan)) {
+      throw new IllegalStateException("Fineract approval was not confirmed by loan state.");
     }
-
-    application.setFineractIntegrationStatus(FineractIntegrationStatus.LOAN_APPROVED);
-    loanApplicationRepository.save(application);
-
-    log.info(
-        "Fineract loan approved: applicationRef={} fineractLoanId={}",
-        application.getApplicationRef(),
-        loanId);
+    persistence.executionStepSucceeded(operation, owner, attempt, loanId);
   }
 
-  /**
-   * Step 3: Disburses the Fineract loan via POST /loans/{id}?command=disburse.
-   *
-   * <p>Requires the loan to already be approved.
-   */
-  private void disburseLoan(final LoanApplication application) {
-    final Long loanId = application.getFineractLoanId();
-    if (loanId == null) {
-      throw new IllegalStateException(
-          String.format(
-              "Cannot disburse Fineract loan for applicationRef=%s: fineractLoanId is null",
-              application.getApplicationRef()));
+  private void disburseLoan(
+      final DisbursementOperation operation,
+      final UUID owner,
+      final DisbursementOperationAttempt attempt) {
+    final Long loanId = requiredLoanId(operation);
+    if (operation.getDisbursementTransactionExternalId() == null
+        || operation.getDisbursementTransactionExternalId().isBlank()) {
+      requireOperator(
+          operation, owner, attempt, null, DisbursementErrorClassification.UNKNOWN, loanId, null);
+      return;
     }
-
-    final String today = LocalDate.now().format(FINERACT_DATE_FORMAT);
-    final FineractLoanRequest request =
-        FineractLoanRequest.builder()
-            .actualDisbursementDate(today)
-            .transactionAmount(application.getRequestedAmount())
-            .locale(fineractClientProperties.getLocale())
-            .dateFormat(fineractClientProperties.getDateFormat())
-            .build();
-
-    log.info(
-        "Disbursing Fineract loan: applicationRef={} fineractLoanId={} amount={} date={}",
-        application.getApplicationRef(),
+    final ValidatedLoanTermsSnapshot snapshot = snapshot(operation);
+    fineract.disburseLoan(
         loanId,
-        application.getRequestedAmount(),
-        today);
+        FineractLoanRequest.builder()
+            .actualDisbursementDate(snapshot.expectedDisbursementDate())
+            .transactionAmount(snapshot.principal())
+            .externalId(operation.getDisbursementTransactionExternalId())
+            .locale(properties.getLocale())
+            .dateFormat(properties.getDateFormat())
+            .build());
+    persistence.executionStepSucceeded(operation, owner, attempt, loanId);
+  }
 
+  private void reconcile(
+      final DisbursementOperation operation,
+      final UUID owner,
+      final DisbursementOperationAttempt attempt,
+      final ApplicantProfile profile,
+      final LoanApplication application) {
     try {
-      fineractLoanApiClient.disburseLoan(loanId, request);
-    } catch (final RestClientException ex) {
-      log.error(
-          "Fineract loan disbursement failed for applicationRef={} fineractLoanId={}",
-          application.getApplicationRef(),
-          loanId,
-          ex);
-      application.setFineractIntegrationStatus(FineractIntegrationStatus.FAILED);
-      loanApplicationRepository.save(application);
-      throw new FineractIntegrationException(
-          application.getApplicationRef(),
-          FineractIntegrationException.Operation.DISBURSE_LOAN,
-          ex);
+      switch (operation.getCurrentStep()) {
+        case VALIDATE_PRODUCT ->
+            validateProduct(operation, owner, attempt, profile, application, true);
+        case CREATE_LOAN -> reconcileCreate(operation, owner, attempt, profile);
+        case APPROVE_LOAN -> reconcileApproval(operation, owner, attempt);
+        case DISBURSE_LOAN ->
+            reconcileDisbursement(operation, owner, attempt, application, profile);
+        case VERIFY_DISBURSEMENT ->
+            verifyAndComplete(
+                operation, owner, attempt, true, application, profile.getFineractClientId());
+      }
+    } catch (FineractIntegrationException exception) {
+      if (exception.getClassification() == FineractErrorClassification.AUTHENTICATION
+          || exception.getClassification() == FineractErrorClassification.AUTHORIZATION
+          || exception.getClassification() == FineractErrorClassification.NOT_FOUND) {
+        requireOperator(
+            operation,
+            owner,
+            attempt,
+            exception.getUpstreamStatus(),
+            mapClassification(exception.getClassification()),
+            operation.getFineractLoanId(),
+            null,
+            exception.getUpstreamErrorCode());
+      } else {
+        recordUncertainOutcome(
+            operation,
+            owner,
+            attempt,
+            exception.getUpstreamStatus(),
+            mapClassification(exception.getClassification()),
+            exception.getCorrelationId(),
+            operation.getFineractLoanId(),
+            null,
+            exception.getUpstreamErrorCode());
+      }
+      throw exception;
     }
+  }
 
-    application.setFineractIntegrationStatus(FineractIntegrationStatus.LOAN_DISBURSED);
-    loanApplicationRepository.save(application);
+  private void reconcileCreate(
+      final DisbursementOperation operation,
+      final UUID owner,
+      final DisbursementOperationAttempt attempt,
+      final ApplicantProfile profile) {
+    final var matching = fineract.getLoanByExternalReference(operation.getExternalReference());
+    if (matching.isEmpty()) {
+      requireOperator(operation, owner, attempt, null, null, null, null);
+      return;
+    }
+    final ValidatedLoanTermsSnapshot snapshot = snapshot(operation);
+    final FineractLoanDetailsResponse loan = matching.get();
+    try {
+      verifyCreatedLoan(loan, snapshot, profile.getFineractClientId());
+    } catch (IllegalStateException mismatch) {
+      requireOperator(
+          operation,
+          owner,
+          attempt,
+          null,
+          DisbursementErrorClassification.UNKNOWN,
+          loan.getId(),
+          null);
+      return;
+    }
+    persistence.reconciliationStepSucceeded(operation, owner, attempt, loan.getId());
+  }
 
-    log.info(
-        "Fineract loan disbursed: applicationRef={} fineractLoanId={}",
-        application.getApplicationRef(),
-        loanId);
+  private void reconcileApproval(
+      final DisbursementOperation operation,
+      final UUID owner,
+      final DisbursementOperationAttempt attempt) {
+    final FineractLoanDetailsResponse loan = fineract.getLoan(requiredLoanId(operation));
+    if (isApproved(loan)) {
+      persistence.reconciliationStepSucceeded(operation, owner, attempt, loan.getId());
+      return;
+    }
+    requireOperator(operation, owner, attempt, null, null, loan.getId(), null);
+  }
+
+  private void reconcileDisbursement(
+      final DisbursementOperation operation,
+      final UUID owner,
+      final DisbursementOperationAttempt attempt,
+      final LoanApplication application,
+      final ApplicantProfile profile) {
+    final Verification verification =
+        verifyRemoteDisbursement(operation, application, profile.getFineractClientId());
+    if (verification.valid()) {
+      persistence.reconciliationStepSucceeded(
+          operation, owner, attempt, operation.getFineractLoanId());
+      return;
+    }
+    requireOperator(
+        operation,
+        owner,
+        attempt,
+        null,
+        null,
+        operation.getFineractLoanId(),
+        verification.transactionId());
+  }
+
+  private void verifyAndComplete(
+      final DisbursementOperation operation,
+      final UUID owner,
+      final DisbursementOperationAttempt attempt,
+      final boolean reconciliation,
+      final LoanApplication application,
+      final Long clientId) {
+    final Verification verification = verifyRemoteDisbursement(operation, application, clientId);
+    if (!verification.valid()) {
+      requireOperator(
+          operation,
+          owner,
+          attempt,
+          null,
+          DisbursementErrorClassification.UNKNOWN,
+          operation.getFineractLoanId(),
+          verification.transactionId());
+      return;
+    }
+    persistence.completeVerification(
+        operation, owner, attempt, reconciliation, verification.transactionId());
+  }
+
+  private Verification verifyRemoteDisbursement(
+      final DisbursementOperation operation,
+      final LoanApplication application,
+      final Long clientId) {
+    final FineractLoanDetailsResponse loan = fineract.getLoan(requiredLoanId(operation));
+    verifyCreatedLoan(loan, snapshot(operation), clientId);
+    if (!isActive(loan)) {
+      return new Verification(false, null);
+    }
+    final String transactionExternalId = operation.getDisbursementTransactionExternalId();
+    if (transactionExternalId == null || transactionExternalId.isBlank()) {
+      return new Verification(false, null);
+    }
+    final Optional<FineractLoanTransactionResponse> correlated =
+        fineract.getLoanTransactionByExternalId(requiredLoanId(operation), transactionExternalId);
+    if (correlated.isEmpty()) {
+      return new Verification(false, null);
+    }
+    final FineractLoanTransactionResponse transaction = correlated.get();
+    final boolean amountMatches =
+        transaction.getAmount() != null
+            && transaction.getAmount().compareTo(application.getRequestedAmount()) == 0;
+    final LocalDate expectedDate =
+        LocalDate.parse(snapshot(operation).expectedDisbursementDate(), DATE_FORMAT);
+    final boolean dateMatches = transactionDateMatches(transaction.getDate(), expectedDate);
+    final boolean typeMatches =
+        transaction.getType() != null
+            && Boolean.TRUE.equals(transaction.getType().getDisbursement());
+    final boolean externalIdMatches = transactionExternalId.equals(transaction.getExternalId());
+    final boolean unreversed =
+        !Boolean.TRUE.equals(transaction.getManuallyReversed())
+            && (transaction.getReversalExternalId() == null
+                || transaction.getReversalExternalId().isBlank())
+            && transaction.getReversedOnDate() == null;
+    final boolean netAmountIsUnambiguous = transaction.getNetDisbursalAmount() == null;
+    if (!amountMatches
+        || !dateMatches
+        || !typeMatches
+        || !externalIdMatches
+        || !unreversed
+        || !netAmountIsUnambiguous) {
+      return new Verification(false, transaction.getId());
+    }
+    final List<FineractLoanTransactionResponse> transactions =
+        fineract.getLoanTransactions(requiredLoanId(operation));
+    final List<FineractLoanTransactionResponse> disbursements =
+        transactions.stream()
+            .filter(
+                associationTransaction ->
+                    associationTransaction.getType() != null
+                        && Boolean.TRUE.equals(associationTransaction.getType().getDisbursement()))
+            .toList();
+    if (disbursements.size() != 1) {
+      return new Verification(false, transaction.getId());
+    }
+    final FineractLoanTransactionResponse associatedDisbursement = disbursements.getFirst();
+    if (transaction.getId() == null
+        || !transaction.getId().equals(associatedDisbursement.getId())
+        || !transactionExternalId.equals(associatedDisbursement.getExternalId())) {
+      return new Verification(false, transaction.getId());
+    }
+    return new Verification(true, transaction.getId());
+  }
+
+  private boolean transactionDateMatches(final List<Integer> date, final LocalDate expectedDate) {
+    return date != null
+        && date.size() == 3
+        && date.get(0) != null
+        && date.get(1) != null
+        && date.get(2) != null
+        && date.get(0) == expectedDate.getYear()
+        && date.get(1) == expectedDate.getMonthValue()
+        && date.get(2) == expectedDate.getDayOfMonth();
+  }
+
+  private void verifyCreatedLoan(
+      final FineractLoanDetailsResponse loan,
+      final ValidatedLoanTermsSnapshot snapshot,
+      final Long clientId) {
+    if (loan == null
+        || loan.getId() == null
+        || !snapshot.externalReference().equals(loan.getExternalId())
+        || !clientId.equals(loan.getClientId())
+        || !snapshot.productId().equals(loan.getLoanProductId())
+        || !same(loan.getPrincipal(), snapshot.principal())
+        || loan.getCurrency() == null
+        || !snapshot.currency().equalsIgnoreCase(loan.getCurrency().getCode())
+        || !snapshot.digitsAfterDecimal().equals(loan.getCurrency().getDecimalPlaces())
+        || !snapshot
+            .inMultiplesOf()
+            .equals(
+                loan.getCurrency().getInMultiplesOf() == null
+                    ? null
+                    : loan.getCurrency().getInMultiplesOf().intValue())
+        || !same(loan.getLoanTermFrequency(), snapshot.loanTermFrequency())
+        || !same(loan.getLoanTermFrequencyType(), snapshot.loanTermFrequencyType())
+        || !same(loan.getNumberOfRepayments(), snapshot.numberOfRepayments())
+        || !same(loan.getRepaymentEvery(), snapshot.repaymentEvery())
+        || !same(loan.getRepaymentFrequencyType(), snapshot.repaymentFrequencyType())
+        || !same(loan.getInterestRatePerPeriod(), snapshot.interestRatePerPeriod())
+        || !same(loan.getInterestRateFrequencyType(), snapshot.interestRateFrequencyType())
+        || !same(loan.getAmortizationType(), snapshot.amortizationType())
+        || !same(loan.getInterestType(), snapshot.interestType())
+        || !same(loan.getInterestCalculationPeriodType(), snapshot.interestCalculationPeriodType())
+        || !snapshot
+            .transactionProcessingStrategyCode()
+            .equals(loan.getTransactionProcessingStrategyCode())) {
+      throw new IllegalStateException(
+          "Recovered Fineract loan does not match the validated approved terms.");
+    }
+  }
+
+  private void handleIntegrationFailure(
+      final DisbursementOperation operation,
+      final UUID owner,
+      final DisbursementOperationAttempt attempt,
+      final FineractIntegrationException exception) {
+    final FineractErrorClassification classification = exception.getClassification();
+    final Integer status = exception.getUpstreamStatus();
+    if (isFinancialStep(operation.getCurrentStep())
+        || (operation.getCurrentStep() == DisbursementOperationStep.CREATE_LOAN
+            && exception.getOperation() == FineractIntegrationException.Operation.GET_LOAN)) {
+      recordUncertainOutcome(
+          operation,
+          owner,
+          attempt,
+          status,
+          mapClassification(classification),
+          exception.getCorrelationId(),
+          operation.getFineractLoanId(),
+          null,
+          exception.getUpstreamErrorCode());
+    } else if (classification == FineractErrorClassification.AUTHENTICATION
+        || classification == FineractErrorClassification.AUTHORIZATION
+        || classification == FineractErrorClassification.NOT_FOUND) {
+      requireOperator(
+          operation,
+          owner,
+          attempt,
+          status,
+          mapClassification(classification),
+          operation.getFineractLoanId(),
+          null,
+          exception.getUpstreamErrorCode());
+    } else {
+      recordUncertainOutcome(
+          operation,
+          owner,
+          attempt,
+          status,
+          mapClassification(classification),
+          exception.getCorrelationId(),
+          operation.getFineractLoanId(),
+          null,
+          exception.getUpstreamErrorCode());
+    }
+  }
+
+  private void requireOperator(
+      final DisbursementOperation operation,
+      final UUID owner,
+      final DisbursementOperationAttempt attempt,
+      final Integer status,
+      final DisbursementErrorClassification classification,
+      final Long loanId,
+      final Long transactionId) {
+    requireOperator(operation, owner, attempt, status, classification, loanId, transactionId, null);
+  }
+
+  private void recordUncertainOutcome(
+      final DisbursementOperation operation,
+      final UUID owner,
+      final DisbursementOperationAttempt attempt,
+      final Integer status,
+      final DisbursementErrorClassification classification,
+      final String correlationId,
+      final Long loanId,
+      final Long transactionId,
+      final String upstreamErrorCode) {
+    if (upstreamErrorCode == null) {
+      persistence.uncertainOutcome(
+          operation, owner, attempt, status, classification, correlationId, loanId, transactionId);
+    } else {
+      persistence.uncertainOutcome(
+          operation,
+          owner,
+          attempt,
+          status,
+          classification,
+          correlationId,
+          loanId,
+          transactionId,
+          upstreamErrorCode);
+    }
+  }
+
+  private void requireOperator(
+      final DisbursementOperation operation,
+      final UUID owner,
+      final DisbursementOperationAttempt attempt,
+      final Integer status,
+      final DisbursementErrorClassification classification,
+      final Long loanId,
+      final Long transactionId,
+      final String upstreamErrorCode) {
+    log.warn(
+        "Disbursement operation requires operator action operationId={} tenantId={} step={} classification={} upstreamStatus={} correlationId={}",
+        operation.getId(),
+        operation.getTenantId(),
+        operation.getCurrentStep(),
+        classification,
+        status,
+        MDC.get(CorrelationIdFilter.MDC_KEY));
+    if (upstreamErrorCode == null) {
+      persistence.operatorActionRequired(
+          operation, owner, attempt, status, classification, null, loanId, transactionId);
+    } else {
+      persistence.operatorActionRequired(
+          operation,
+          owner,
+          attempt,
+          status,
+          classification,
+          null,
+          loanId,
+          transactionId,
+          upstreamErrorCode);
+    }
+  }
+
+  private static boolean isFinancialStep(final DisbursementOperationStep step) {
+    return step == DisbursementOperationStep.CREATE_LOAN
+        || step == DisbursementOperationStep.APPROVE_LOAN
+        || step == DisbursementOperationStep.DISBURSE_LOAN;
+  }
+
+  private ValidatedLoanTermsSnapshot snapshot(final DisbursementOperation operation) {
+    if (operation.getValidatedTermsSnapshot() == null || operation.getRequestSha256() == null) {
+      throw new IllegalStateException(
+          "Validated loan terms are missing; no financial request will be sent.");
+    }
+    try {
+      return objectMapper.readValue(
+          operation.getValidatedTermsSnapshot(), ValidatedLoanTermsSnapshot.class);
+    } catch (JsonProcessingException exception) {
+      throw new IllegalStateException(
+          "Validated loan terms cannot be reconstructed safely.", exception);
+    }
+  }
+
+  private void requireRequestHash(
+      final DisbursementOperation operation, final FineractLoanCreateRequest request) {
+    if (!sha256(serialize(request)).equals(operation.getRequestSha256())) {
+      throw new IllegalStateException("Loan request no longer matches the validated request hash.");
+    }
+  }
+
+  private String serialize(final Object value) {
+    try {
+      return objectMapper.writeValueAsString(value);
+    } catch (JsonProcessingException exception) {
+      throw new IllegalStateException("Unable to persist validated loan terms safely.", exception);
+    }
+  }
+
+  private String attemptIntentHash(
+      final DisbursementOperation operation, final DisbursementLeaseMode mode) {
+    if (mode == DisbursementLeaseMode.RECONCILE_ONLY) {
+      return null;
+    }
+    return switch (operation.getCurrentStep()) {
+      case CREATE_LOAN -> operation.getRequestSha256();
+      case APPROVE_LOAN -> {
+        final ValidatedLoanTermsSnapshot snapshot = snapshot(operation);
+        yield sha256(
+            serialize(
+                FineractLoanRequest.builder()
+                    .approvedOnDate(snapshot.expectedDisbursementDate())
+                    .locale(properties.getLocale())
+                    .dateFormat(properties.getDateFormat())
+                    .build()));
+      }
+      case DISBURSE_LOAN -> {
+        final ValidatedLoanTermsSnapshot snapshot = snapshot(operation);
+        yield sha256(
+            serialize(
+                FineractLoanRequest.builder()
+                    .actualDisbursementDate(snapshot.expectedDisbursementDate())
+                    .transactionAmount(snapshot.principal())
+                    .externalId(operation.getDisbursementTransactionExternalId())
+                    .locale(properties.getLocale())
+                    .dateFormat(properties.getDateFormat())
+                    .build()));
+      }
+      case VALIDATE_PRODUCT, VERIFY_DISBURSEMENT -> null;
+    };
+  }
+
+  private static String sha256(final String value) {
+    try {
+      return HexFormat.of()
+          .formatHex(
+              MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
+    } catch (NoSuchAlgorithmException exception) {
+      throw new IllegalStateException("SHA-256 is unavailable", exception);
+    }
+  }
+
+  private static boolean same(final java.math.BigDecimal left, final java.math.BigDecimal right) {
+    return left != null && right != null && left.compareTo(right) == 0;
+  }
+
+  private static boolean same(final Integer left, final Integer right) {
+    return left != null && right != null && left.equals(right);
+  }
+
+  private static boolean same(
+      final org.apache.fineract.los.bridge.dto.FineractCodeValue left, final Integer right) {
+    return left != null && left.getId() != null && left.getId().intValue() == right;
+  }
+
+  private static boolean isApproved(final FineractLoanDetailsResponse loan) {
+    return loan != null
+        && loan.getStatus() != null
+        && ("loanStatusType.approved".equals(loan.getStatus().getCode())
+            || Boolean.TRUE.equals(loan.getStatus().getWaitingForDisbursal()));
+  }
+
+  private static boolean isActive(final FineractLoanDetailsResponse loan) {
+    return loan != null
+        && loan.getStatus() != null
+        && ("loanStatusType.active".equals(loan.getStatus().getCode())
+            || Boolean.TRUE.equals(loan.getStatus().getActive()));
+  }
+
+  private static Long requiredLoanId(final DisbursementOperation operation) {
+    if (operation.getFineractLoanId() == null) {
+      throw new IllegalStateException("Fineract loan ID is not known; reconciliation is required.");
+    }
+    return operation.getFineractLoanId();
+  }
+
+  private static DisbursementErrorClassification mapClassification(
+      final FineractErrorClassification classification) {
+    return switch (classification) {
+      case VALIDATION -> DisbursementErrorClassification.UPSTREAM_VALIDATION;
+      case DOMAIN_RULE -> DisbursementErrorClassification.DOMAIN_RULE;
+      case INVALID_STATE -> DisbursementErrorClassification.INVALID_STATE;
+      case DUPLICATE_EXTERNAL_ID -> DisbursementErrorClassification.DUPLICATE_EXTERNAL_ID;
+      case AUTHENTICATION -> DisbursementErrorClassification.AUTHENTICATION;
+      case AUTHORIZATION -> DisbursementErrorClassification.AUTHORIZATION;
+      case NOT_FOUND -> DisbursementErrorClassification.NOT_FOUND;
+      case CONFLICT -> DisbursementErrorClassification.CONFLICT;
+      case RATE_LIMITED -> DisbursementErrorClassification.RATE_LIMITED;
+      case SERVER_ERROR -> DisbursementErrorClassification.UPSTREAM_SERVER_ERROR;
+      case CONNECTION_FAILURE -> DisbursementErrorClassification.CONNECTION_FAILURE;
+      case TIMEOUT -> DisbursementErrorClassification.TIMEOUT;
+      case TLS_FAILURE -> DisbursementErrorClassification.TLS_FAILURE;
+      case INVALID_RESPONSE, UNEXPECTED_RESPONSE ->
+          DisbursementErrorClassification.INVALID_RESPONSE;
+    };
   }
 
   private LoanApplication loadApplication(final String applicationRef, final String tenantId) {
-    return loanApplicationRepository
+    return applicationRepository
         .findByApplicationRefAndTenantId(applicationRef, tenantId)
         .orElseThrow(() -> new ApplicationNotFoundException(applicationRef, tenantId));
   }
 
-  private ApplicantProfile loadProfile(
-      final LoanApplication application, final String applicationRef, final String tenantId) {
-    return applicantProfileRepository
-        .findByApplication(application)
-        .orElseThrow(() -> new ApplicantProfileNotFoundException(applicationRef, tenantId));
-  }
-
-  private void validateApproved(final LoanApplication application) {
+  private static void validateApproved(final LoanApplication application) {
     if (application.getStatus() != LoanApplicationStatus.APPROVED) {
       throw new DisbursementNotAllowedException(
-          String.format(
-              LosErrorConstants.MSG_DISBURSEMENT_NOT_ALLOWED_TEMPLATE,
-              application.getApplicationRef(),
-              application.getStatus()));
+          "Disbursement requires an approved loan application.");
     }
   }
 
-  private void validateFineractLinkage(
-      final LoanApplication application, final ApplicantProfile profile) {
-
-    if (profile.getFineractClientId() == null) {
-      throw new DisbursementNotAllowedException(
-          String.format(
-              LosErrorConstants.MSG_MISSING_FINERACT_CLIENT_ID_TEMPLATE,
-              application.getApplicationRef()));
-    }
-
-    if (application.getFineractLoanProductId() == null) {
-      throw new DisbursementNotAllowedException(
-          String.format(
-              LosErrorConstants.MSG_MISSING_LOAN_PRODUCT_TEMPLATE,
-              application.getApplicationRef(),
-              application.getLoanPurpose()));
-    }
-  }
-
-  /**
-   * Maps origination data collected during the LOS lifecycle onto Fineract's {@code POST /loans}
-   * payload shape.
-   */
-  private FineractLoanCreateRequest buildCreateRequest(
-      final LoanApplication application, final ApplicantProfile profile) {
-
-    final String today = LocalDate.now().format(FINERACT_DATE_FORMAT);
-    final Integer tenorMonths =
-        application.getTenorMonths() == null ? 1 : application.getTenorMonths();
-
-    return FineractLoanCreateRequest.builder()
-        .clientId(profile.getFineractClientId())
-        .productId(application.getFineractLoanProductId())
-        .principal(application.getRequestedAmount())
-        .loanTermFrequency(tenorMonths)
-        .loanTermFrequencyType(fineractClientProperties.getDefaultFrequencyType())
-        .numberOfRepayments(tenorMonths)
-        .repaymentEvery(fineractClientProperties.getDefaultRepaymentEvery())
-        .repaymentFrequencyType(fineractClientProperties.getDefaultFrequencyType())
-        .interestRatePerPeriod(fineractClientProperties.getDefaultInterestRatePerPeriod())
-        .amortizationType(fineractClientProperties.getDefaultAmortizationType())
-        .interestType(fineractClientProperties.getDefaultInterestType())
-        .interestCalculationPeriodType(
-            fineractClientProperties.getDefaultInterestCalculationPeriodType())
-        .transactionProcessingStrategyCode(
-            fineractClientProperties.getDefaultTransactionProcessingStrategyCode())
-        .expectedDisbursementDate(today)
-        .submittedOnDate(today)
-        .locale(fineractClientProperties.getLocale())
-        .dateFormat(fineractClientProperties.getDateFormat())
-        .build();
-  }
+  private record Verification(boolean valid, Long transactionId) {}
 }

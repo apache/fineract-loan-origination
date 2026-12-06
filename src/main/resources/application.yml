@@ -62,7 +62,7 @@ management:
 
   endpoint:
     health:
-      show-details: always
+      show-details: never
 
 logging:
   level:
@@ -107,6 +107,7 @@ los:
   fineract:
     base-url: ${FINERACT_BASE_URL:https://localhost:8443}
     tenant-id: ${FINERACT_TENANT_ID:default}
+    tenant-header-name: ${FINERACT_TENANT_HEADER_NAME:Fineract-Platform-TenantId}
     username: ${FINERACT_USERNAME:mifos}
     password: ${FINERACT_PASSWORD:password}
 
@@ -115,11 +116,6 @@ los:
 
     connect-timeout-ms: 5000
     read-timeout-ms: 10000
-
-    default-transaction-processing-strategy-code: "mifos-standard-strategy"
-    default-frequency-type: "2"
-    default-repayment-every: 1
-    default-interest-rate-per-period: "12"
 
     locale: en
     date-format: "dd MMMM yyyy"

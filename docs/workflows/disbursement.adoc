@@ -25,87 +25,224 @@ toc::[]
 
 == Overview
 
-Disbursement is the final step in the origination lifecycle. It converts an `APPROVED` application into a loan account in Apache Fineract, records the returned Fineract loan ID, and transitions the application to `DISBURSED` (terminal state). After disbursement, all loan servicing operations happen in Fineract — the LOS origination record is read-only.
+An approved LOS application is disbursed through a durable, tenant-scoped operation. The LOS calls
+Fineract through `FineractLoanApiClient`; Fineract remains the system of record for the loan and its
+transactions. The existing staff route is `POST /api/v1/loan-applications/{ref}/disburse` and
+continues to return the Fineract loan ID after verified completion. The route requires a staff JWT.
 
-For integration architecture details see link:../architecture/integration.adoc[Integration Architecture].
+The LOS does not hold a database transaction open during an HTTP call. Each claim, attempt event,
+step result, and application status update is committed in a short transaction.
 
-== Flow
+== Durable lifecycle
 
-[source]
-----
-Staff → POST /api/v1/loan-applications/{ref}/disburse
-          │
-          ▼
-DisbursementBridgeService.disburse()
-          │
-  1. Load application, validate status = APPROVED
-  2. Load ApplicantProfile, validate fineractClientId is present
-  3. Validate fineractLoanProductId is present on LoanApplication
-  4. Build FineractLoanCreateRequest from origination data
-          │
-          ▼
-FineractLoanApiClient.createLoan(request)
-          │
-  5. POST {fineractBaseUrl}/api/v1/loans
-          │
-  6. Record returned loanId → application.fineractLoanId
-  7. Transition APPROVED → DISBURSED via state machine
-  8. Save application
-----
+`fineract_disbursement_operation` contains one operation per tenant and application, along with a
+stable `LOS-<operation UUID>` external reference, current step, optional Fineract loan ID, lease,
+fencing token, validated terms snapshot, and request hash. Attempts and their outcome events are
+append-only. Event history stores safe classifications and identifiers, not credentials, raw
+payloads, or applicant data.
 
-The entire flow is `@Transactional`. If the Fineract call throws a `RestClientException`, the transaction rolls back: status remains `APPROVED`, no `fineractLoanId` is recorded, and the disbursement can be retried.
-
-== Prerequisites
-
-Two Fineract identifiers must be set on the application before disbursement is attempted:
-
-[cols="2,3", options="header"]
+[cols="1,2,3", options="header"]
 |===
-| Field | Purpose
+| State | Meaning | Next action
 
-| `ApplicantProfile.fineractClientId`
-| Identifies the Fineract client record that will own the loan account
+| `READY`
+| Product validation has not started.
+| Claim and validate the selected product and client/product template.
 
-| `LoanApplication.fineractLoanProductId`
-| Identifies the Fineract loan product to use for the loan account
+| `IN_PROGRESS`
+| A worker holds an execution lease for the current step.
+| Execute only the claimed step; persist its outcome before claiming the next step.
+
+| `RECOVERY_REQUIRED`
+| A remote outcome may be unknown or a reconciliation read could not finish.
+| An expired lease can be reclaimed only in `RECONCILE_ONLY` mode. Read remote state; do not send financial POSTs.
+
+| `OPERATOR_ACTION_REQUIRED`
+| Reconciliation could not safely establish the correct remote outcome.
+| Stop automated processing. An authorized operator must investigate Fineract and use the documented operational process.
+
+| `FAILED`
+| A definitive upstream business rejection was recorded.
+| Terminal for automated processing; correct the underlying issue and follow an approved operational recovery process.
+
+| `COMPLETED`
+| The remote loan and its disbursement transaction were verified and LOS status was updated.
+| Terminal; repeat staff requests return the existing loan ID.
 |===
 
-Missing either field results in `400 Bad Request` with code `DISBURSEMENT_NOT_ALLOWED` before any call to Fineract is made.
+The database uses tenant-scoped uniqueness, state/step checks, lease predicates based on PostgreSQL
+database time, and fencing tokens. An expired lease never authorizes replay of an uncertain create,
+approve, or disburse command. No exactly-once delivery guarantee is made across the database and
+Fineract HTTP API.
 
-== Real vs Mock Adapter
+== Execution sequence
 
-`DisbursementBridgeService` depends on `FineractLoanApiClient` (an interface). Two implementations exist:
+. Confirm the application is `APPROVED`, its linked client and selected product are present, and no
+   legacy integration linkage needs manual reconciliation.
+. Create or retrieve the unique operation and persist its external reference.
+. Read the selected product and client/product loan template. Validate IDs, currency and precision,
+   principal limits, month-based tenor, repayment interval/count, interest settings, strategy, and
+   supported product conditions. Missing or conflicting required terms stop the operation before
+   loan creation.
+. Persist a non-PII validated-terms snapshot and hash of the create request.
+. Persist the `STARTED` attempt event, then issue the create POST outside a database transaction.
+. Read back the returned loan ID and verify its external reference, client, product, currency, and
+   terms before recording the ID and allowing approval.
+. Persist approval intent, approve the loan, read it back, and advance only when its state confirms
+   approval.
+. Persist disbursement intent and issue the disbursement command.
+. Read the loan and transaction history. Completion requires the expected active loan and exactly one
+   non-reversed disbursement transaction with the expected amount and date.
+. In one short local transaction, complete the operation, record the verified transaction ID, store
+   the loan ID and integration summary, and transition the application to `DISBURSED`.
 
-* **Real adapter** — calls the Fineract REST API over HTTPS using Basic Auth credentials from configuration. Active when `los.fineract.mock-enabled=false` or when the property is missing.
-* **Mock adapter** — returns an incrementing fake loan ID without making any HTTP call. It requires `los.fineract.mock-enabled=true`, an allowed Spring profile (`dev` or `test`), and a matching deployment identity (`development` or `test`). Production deployments cannot enable the mock; startup fails regardless of the active Spring profile.
+The LOS `DISBURSED` state must not be inferred from the command response alone. It is written only
+after loan and transaction verification.
 
-[source,yaml]
+== Product terms and date policy
+
+The application is authoritative for approved principal, currency, and tenor. Fineract product and
+client/product template responses are authoritative for product-controlled currency details,
+principal/term limits, repayment configuration, interest settings, amortization, calculation method,
+and processing strategy. The LOS does not substitute its former global financial defaults. This
+implementation supports month-based terms and monthly repayment schedules; interest-recalculation
+and multi-disbursement products are rejected because the LOS does not capture the extra required
+terms.
+
+The LOS model currently has no approved disbursement-date field. The implementation snapshots the
+current date for Fineract submission, approval, expected-disbursement, and disbursement requests.
+Whether the staff action itself authorizes “disburse today,” or the date must be captured and
+approved with the application, is a product-policy decision. Do not treat this behavior as
+production-approved until that policy is resolved.
+
+== Failure and recovery
+
+* A product/template mismatch fails before create; correct the application/product mapping before a
+  new approved attempt.
+* A definitive 400 validation rejection is recorded as `FAILED`; the public error contains a safe LOS
+  message, not the raw upstream response.
+* Authentication, tenant, not-found, ambiguous, timeout, connection, malformed-success, and server
+  failures do not trigger blind financial retries. Unknown outcomes enter `RECOVERY_REQUIRED`.
+* Create recovery queries by stable external reference and requires exactly one loan matching the
+  validated client, product, principal, currency, and terms. Missing, multiple, or mismatching results
+  require operator action.
+* Approval recovery reads the loan. It advances only when remote state establishes approval.
+* Disbursement recovery reads both loan state and transaction history. Active status alone is not
+  sufficient. Missing, duplicate, reversed, or conflicting transaction evidence requires operator
+  action.
+* A stale owner cannot advance local state because updates check tenant, lease owner, current
+  fencing token, step, and unexpired database-time lease.
+
+No operator recovery endpoint is currently provided. Operators should correlate the tenant,
+application reference, operation UUID, external reference, Fineract loan ID (if known), attempt
+history, and correlation ID. Verify remote state in the authorized Fineract operations interface
+before any manual action. Never reset an operation or repeat a financial command based only on an
+expired lease. Record operator investigation and resolution through the institution's approved audit
+process.
+
+== Configuration and database
+
+The real adapter uses the configured base URL, tenant header/value, service-account credentials,
+JVM TLS trust validation, and configured connect/response timeouts. Secrets must be supplied through
+deployment secret management. Do not disable certificate or hostname validation. The target
+Fineract version must be verified to support the external-reference lookup and response fields used
+for reconciliation; no target instance has been verified by this documentation.
+
+PostgreSQL 15 is the supported database. Flyway migrations V1 through V12 create the schema,
+including the durable operation tables and validated-terms snapshot. Use a disposable PostgreSQL 15
+database for migration and repository integration tests. The repository integration tests use
+Testcontainers with `postgres:15-alpine`; they require an available Docker daemon.
+
+The configured Hikari pool has a maximum of 20 connections, minimum idle of 5, and a 30-second
+connection timeout. Fineract calls use a 5-second connect timeout and 10-second response timeout;
+the operation lease currently lasts 90 seconds. These are deployment defaults and should be
+reviewed against expected concurrency and infrastructure latency.
+
+`GET /actuator/health` reports LOS process health and its configured local dependencies. It does
+not probe Fineract and must not be interpreted as proof that Fineract is available. Detailed health
+components are hidden on the public health route. Fineract problems are represented by operation
+attempt classifications and safe correlation IDs. The disbursement service logs operation ID,
+tenant, step, mode, fencing token, and correlation ID when work is claimed, and logs safe status and
+classification fields when operator action is required; it does not log request/response bodies or
+applicant details. No custom stuck-operation metric or operator API currently exists.
+
+=== Finding operations requiring attention
+
+Use a read-only query with a restricted operations account. Set the tenant filter explicitly and
+review `OPERATOR_ACTION_REQUIRED`, expired `RECOVERY_REQUIRED` leases, and expired active
+`IN_PROGRESS` leases. An `IN_PROGRESS` operation with no lease is normally waiting for its next
+step claim and is not considered stuck by this query. This query does not authorize replay or
+mutation:
+
+[source,sql]
 ----
-los:
-  deployment:
-    environment: ${LOS_DEPLOYMENT_ENVIRONMENT:production}
-  fineract:
-    base-url: ${FINERACT_BASE_URL:https://localhost:8443}
-    tenant-id: ${FINERACT_TENANT_ID:default}
-    username: ${FINERACT_USERNAME:mifos}
-    password: ${FINERACT_PASSWORD:password}
-    mock-enabled: false
+SELECT id AS operation_id,
+       loan_application_id,
+       application_ref,
+       external_reference,
+       operation_state,
+       current_step,
+       fineract_loan_id,
+       lease_owner,
+       lease_until,
+       fencing_token,
+       updated_at,
+       operator_action_required_at
+  FROM fineract_disbursement_operation
+ WHERE tenant_id = :tenant_id
+   AND (operation_state = 'OPERATOR_ACTION_REQUIRED'
+        OR (operation_state = 'RECOVERY_REQUIRED'
+            AND (lease_owner IS NULL OR lease_until <= clock_timestamp()))
+        OR (operation_state = 'IN_PROGRESS'
+            AND lease_owner IS NOT NULL
+            AND lease_until <= clock_timestamp()))
+ ORDER BY updated_at;
 ----
 
-For local mock usage, set `SPRING_PROFILES_ACTIVE=dev`, `LOS_DEPLOYMENT_ENVIRONMENT=development`, and `FINERACT_MOCK_ENABLED=true`. The deployment identity defaults to `production`, so setting only the mock flag or a dev/test Spring profile cannot enable the mock in a production deployment.
+For a selected operation, inspect the append-only attempt history without changing it:
 
-== Failures
+[source,sql]
+----
+SELECT attempt.attempt_number,
+       attempt.step,
+       attempt.fencing_token,
+       attempt.lease_mode,
+       event.event_sequence,
+       event.attempt_state,
+       event.occurred_at,
+       event.http_status,
+       event.error_classification,
+       event.correlation_id,
+       event.remote_loan_id,
+       event.remote_transaction_id
+  FROM fineract_disbursement_operation_attempt attempt
+  JOIN fineract_disbursement_operation_attempt_event event
+    ON event.attempt_id = attempt.attempt_id
+   AND event.operation_id = attempt.operation_id
+   AND event.tenant_id = attempt.tenant_id
+   AND event.step = attempt.step
+ WHERE attempt.operation_id = :operation_id
+   AND attempt.tenant_id = :tenant_id
+ ORDER BY attempt.attempt_number, event.event_sequence;
+----
 
-A `RestClientException` from the Fineract call is caught, logged at ERROR level, and re-thrown as `FineractIntegrationException`, which maps to `502 Bad Gateway`. The transaction rollback ensures the application stays in `APPROVED` and the operation is safely retryable.
+Do not directly update operation or event rows to clear a lease, change a state, or restart a step.
+Use the existing staff disbursement route to trigger safe reconciliation for a recoverable expired
+operation. `OPERATOR_ACTION_REQUIRED` and `FAILED` are not resumed by that route. Verify the loan
+and transactions in the authorized Fineract operations interface, record the investigation through
+the institution's approved audit process, and resolve it only under an institution-approved
+procedure.
 
-Attempting to disburse an application that is not in `APPROVED` state returns `400 Bad Request` immediately, before any Fineract call is made.
+Take a consistent PostgreSQL backup including the Flyway history and all disbursement operation,
+attempt, and event tables. Restore the database as a unit. A point-in-time restore can place LOS
+behind a successful remote Fineract command; after restore, reconcile remote state before allowing
+any new financial request. Do not roll back by deleting operation history or by deploying the old
+single-call orchestration over unresolved operations. Prefer a forward fix. Preserve the database
+backup, Flyway history, and append-only journal according to the institution's financial audit and
+retention requirements.
 
-== Terminal State
+== Further reading
 
-`DISBURSED` has no outgoing transitions in the state machine. Once an application is disbursed, it cannot be modified through the LOS. The `fineractLoanId` field records the reference to the downstream Fineract loan account.
-
-== Further Reading
-
-* link:loan-origination.adoc[Loan Origination Lifecycle] — full state machine context
-* link:../architecture/integration.adoc[Integration Architecture] — adapter pattern, Fineract bridge details
-* link:../api/rest-api.adoc[REST API Reference] — disbursement endpoint
+* link:loan-origination.adoc[Loan Origination Lifecycle]
+* link:../architecture/integration.adoc[Integration Architecture]
+* link:../api/rest-api.adoc[REST API Reference]

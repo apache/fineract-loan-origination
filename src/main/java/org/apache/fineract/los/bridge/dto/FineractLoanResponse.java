@@ -21,6 +21,8 @@ package org.apache.fineract.los.bridge.dto;
 
 import lombok.Builder;
 import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
 
 /**
  * Response from Fineract's {@code POST /loans} endpoint.
@@ -29,15 +31,22 @@ import lombok.Getter;
  * after successful disbursement, providing a permanent cross-system reference.
  */
 @Getter
-@Builder
+@Setter
+@NoArgsConstructor
 public class FineractLoanResponse {
 
   /**
    * Fineract-assigned loan ID. Stored as fineractLoanId on LoanApplication after successful
    * disbursement.
    */
-  private final Long loanId;
+  private Long loanId;
 
   /** Fineract resource ID — same as loanId in most cases. */
-  private final Long resourceId;
+  private Long resourceId;
+
+  @Builder
+  public FineractLoanResponse(final Long loanId, final Long resourceId) {
+    this.loanId = loanId;
+    this.resourceId = resourceId;
+  }
 }

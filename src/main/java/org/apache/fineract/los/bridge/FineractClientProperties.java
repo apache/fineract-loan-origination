@@ -19,7 +19,6 @@
 
 package org.apache.fineract.los.bridge;
 
-import java.math.BigDecimal;
 import lombok.Getter;
 import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -43,6 +42,9 @@ public class FineractClientProperties {
   /** Fineract tenant identifier sent via the X-Fineract-Platform-TenantId header. */
   private String tenantId = "default";
 
+  /** Header carrying the Fineract tenant identifier. */
+  private String tenantHeaderName = "Fineract-Platform-TenantId";
+
   /** Basic-auth username used to call Fineract. */
   private String username = "mifos";
 
@@ -61,27 +63,6 @@ public class FineractClientProperties {
 
   /** Read timeout in milliseconds for calls to Fineract. */
   private int readTimeoutMs = 10000;
-
-  /** Default transactionProcessingStrategyCode sent on loan creation. */
-  private String defaultTransactionProcessingStrategyCode = "mifos-standard-strategy";
-
-  /** Default loanTermFrequencyType / repaymentFrequencyType (Fineract enum: 2 = Months). */
-  private Integer defaultFrequencyType = 2;
-
-  /** Default number of repayment periods between each repayment. */
-  private int defaultRepaymentEvery = 1;
-
-  /** Default nominal interest rate per repayment period, applied when none is configured. */
-  private BigDecimal defaultInterestRatePerPeriod = new java.math.BigDecimal("12");
-
-  /** Default amortization type. 1=Equal installments (most common). */
-  private Integer defaultAmortizationType = 1;
-
-  /** Default interest type. 0=Declining Balance (recommended). */
-  private Integer defaultInterestType = 0;
-
-  /** Default interest calculation period type. 1=Same as repayment period (most common). */
-  private Integer defaultInterestCalculationPeriodType = 1;
 
   /** Fineract locale parameter required on most write endpoints. */
   private String locale = "en";
