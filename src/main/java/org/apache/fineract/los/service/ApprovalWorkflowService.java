@@ -119,6 +119,12 @@ public class ApprovalWorkflowService {
     final ApprovalStage savedStage = approvalStageRepository.save(stage);
 
     applyTransition(application, currentStage, request.getDecision());
+    if (application.getStatus() == LoanApplicationStatus.APPROVED) {
+      if (savedStage.getDecidedAt() == null) {
+        throw new IllegalStateException("Final approval decision timestamp is missing.");
+      }
+      application.setApprovedOnDate(savedStage.getDecidedAt().toLocalDate());
+    }
     loanApplicationRepository.save(application);
 
     log.info(

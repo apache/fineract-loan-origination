@@ -20,7 +20,6 @@
 package org.apache.fineract.los.bridge;
 
 import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 import org.apache.fineract.los.bridge.dto.FineractCodeValue;
@@ -256,7 +255,15 @@ public final class LoanProductTermsValidator {
         !Boolean.TRUE.equals(product.getMultiDisburseLoan()),
         "Multi-disbursement products require a disbursement schedule that this LOS does not currently capture");
 
-    final String today = LocalDate.now().format(FINERACT_DATE_FORMAT);
+    require(
+        application.getExpectedDisbursementDate() != null,
+        "An approved expected disbursement date is required");
+    require(
+        application.getSubmittedOnDate() != null,
+        "The persisted submission date is required before Fineract loan creation");
+    final String expectedDisbursementDate =
+        application.getExpectedDisbursementDate().format(FINERACT_DATE_FORMAT);
+    final String submittedOnDate = application.getSubmittedOnDate().format(FINERACT_DATE_FORMAT);
     return new ValidatedLoanTermsSnapshot(
         externalReference,
         product.getId(),
@@ -276,8 +283,8 @@ public final class LoanProductTermsValidator {
         interestType,
         calculationPeriod,
         strategy,
-        today,
-        today);
+        expectedDisbursementDate,
+        submittedOnDate);
   }
 
   public static FineractLoanCreateRequest toRequest(

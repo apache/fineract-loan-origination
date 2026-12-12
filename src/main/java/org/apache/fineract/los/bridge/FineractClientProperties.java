@@ -37,19 +37,19 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public class FineractClientProperties {
 
   /** Base URL of the Fineract core instance, e.g. https://localhost:8443. */
-  private String baseUrl = "https://localhost:8443";
+  private String baseUrl;
 
   /** Fineract tenant identifier sent via the X-Fineract-Platform-TenantId header. */
-  private String tenantId = "default";
+  private String tenantId;
 
   /** Header carrying the Fineract tenant identifier. */
-  private String tenantHeaderName = "Fineract-Platform-TenantId";
+  private String tenantHeaderName;
 
   /** Basic-auth username used to call Fineract. */
-  private String username = "mifos";
+  private String username;
 
   /** Basic-auth password used to call Fineract. */
-  private String password = "password";
+  private String password;
 
   /**
    * When true, the disbursement bridge uses {@code MockFineractLoanApiClient} instead of calling a

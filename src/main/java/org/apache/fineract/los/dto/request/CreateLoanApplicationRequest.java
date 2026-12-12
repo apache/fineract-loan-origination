@@ -28,6 +28,7 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -60,6 +61,9 @@ public class CreateLoanApplicationRequest {
   @NotNull(message = "tenorMonths is required")
   @Min(value = 1, message = "tenorMonths must be at least 1")
   private Integer tenorMonths;
+
+  @NotNull(message = "expectedDisbursementDate is required")
+  private LocalDate expectedDisbursementDate;
 
   private Long fineractLoanProductId;
 

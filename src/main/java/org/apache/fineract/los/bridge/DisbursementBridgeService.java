@@ -92,6 +92,11 @@ public class DisbursementBridgeService {
           "Disbursement operation requires operator review before it can continue.");
     }
     validateApproved(application);
+    if (application.getExpectedDisbursementDate() == null
+        || application.getApprovedOnDate() == null) {
+      throw new DisbursementNotAllowedException(
+          "Expected disbursement date and recorded final approval date are required.");
+    }
     final ApplicantProfile profile =
         profileRepository
             .findByApplication(application)
@@ -144,7 +149,8 @@ public class DisbursementBridgeService {
       final DisbursementLeaseMode mode = claim(operation, requestOwner);
       final DisbursementOperation claimed = persistence.find(application.getId(), tenantId);
       final DisbursementOperationAttempt attempt =
-          persistence.startAttempt(claimed, requestOwner, mode, attemptIntentHash(claimed, mode));
+          persistence.startAttempt(
+              claimed, requestOwner, mode, attemptIntentHash(claimed, mode, application));
       log.info(
           "Disbursement operation claimed operationId={} tenantId={} state={} step={} mode={} fencingToken={} correlationId={}",
           claimed.getId(),
@@ -216,7 +222,7 @@ public class DisbursementBridgeService {
         case VALIDATE_PRODUCT ->
             validateProduct(operation, owner, attempt, profile, application, false);
         case CREATE_LOAN -> createLoan(operation, owner, attempt, profile);
-        case APPROVE_LOAN -> approveLoan(operation, owner, attempt);
+        case APPROVE_LOAN -> approveLoan(operation, owner, attempt, application);
         case DISBURSE_LOAN -> disburseLoan(operation, owner, attempt);
         case VERIFY_DISBURSEMENT ->
             verifyAndComplete(
@@ -315,9 +321,14 @@ public class DisbursementBridgeService {
   private void approveLoan(
       final DisbursementOperation operation,
       final UUID owner,
-      final DisbursementOperationAttempt attempt) {
+      final DisbursementOperationAttempt attempt,
+      final LoanApplication application) {
     final Long loanId = requiredLoanId(operation);
-    final String approvedOnDate = snapshot(operation).expectedDisbursementDate();
+    if (application.getApprovedOnDate() == null) {
+      throw new IllegalStateException(
+          "A recorded LOS approval date is required before Fineract approval.");
+    }
+    final String approvedOnDate = application.getApprovedOnDate().format(DATE_FORMAT);
     fineract.approveLoan(
         loanId,
         FineractLoanRequest.builder()
@@ -486,7 +497,12 @@ public class DisbursementBridgeService {
       return;
     }
     persistence.completeVerification(
-        operation, owner, attempt, reconciliation, verification.transactionId());
+        operation,
+        owner,
+        attempt,
+        reconciliation,
+        verification.transactionId(),
+        verification.transactionDate());
   }
 
   private Verification verifyRemoteDisbursement(
@@ -494,7 +510,11 @@ public class DisbursementBridgeService {
       final LoanApplication application,
       final Long clientId) {
     final FineractLoanDetailsResponse loan = fineract.getLoan(requiredLoanId(operation));
-    verifyCreatedLoan(loan, snapshot(operation), clientId);
+    try {
+      verifyCreatedLoan(loan, snapshot(operation), clientId);
+    } catch (IllegalStateException mismatchedRemoteLoan) {
+      return new Verification(false, null);
+    }
     if (!isActive(loan)) {
       return new Verification(false, null);
     }
@@ -550,7 +570,18 @@ public class DisbursementBridgeService {
         || !transactionExternalId.equals(associatedDisbursement.getExternalId())) {
       return new Verification(false, transaction.getId());
     }
-    return new Verification(true, transaction.getId());
+    return new Verification(true, transaction.getId(), transactionDate(transaction.getDate()));
+  }
+
+  private LocalDate transactionDate(final List<Integer> date) {
+    if (date == null || date.size() != 3 || date.stream().anyMatch(java.util.Objects::isNull)) {
+      return null;
+    }
+    try {
+      return LocalDate.of(date.get(0), date.get(1), date.get(2));
+    } catch (java.time.DateTimeException invalidDate) {
+      return null;
+    }
   }
 
   private boolean transactionDateMatches(final List<Integer> date, final LocalDate expectedDate) {
@@ -755,7 +786,9 @@ public class DisbursementBridgeService {
   }
 
   private String attemptIntentHash(
-      final DisbursementOperation operation, final DisbursementLeaseMode mode) {
+      final DisbursementOperation operation,
+      final DisbursementLeaseMode mode,
+      final LoanApplication application) {
     if (mode == DisbursementLeaseMode.RECONCILE_ONLY) {
       return null;
     }
@@ -766,7 +799,10 @@ public class DisbursementBridgeService {
         yield sha256(
             serialize(
                 FineractLoanRequest.builder()
-                    .approvedOnDate(snapshot.expectedDisbursementDate())
+                    .approvedOnDate(
+                        application.getApprovedOnDate() == null
+                            ? null
+                            : application.getApprovedOnDate().format(DATE_FORMAT))
                     .locale(properties.getLocale())
                     .dateFormat(properties.getDateFormat())
                     .build()));
@@ -865,5 +901,9 @@ public class DisbursementBridgeService {
     }
   }
 
-  private record Verification(boolean valid, Long transactionId) {}
+  private record Verification(boolean valid, Long transactionId, LocalDate transactionDate) {
+    private Verification(final boolean valid, final Long transactionId) {
+      this(valid, transactionId, null);
+    }
+  }
 }

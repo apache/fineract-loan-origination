@@ -41,11 +41,11 @@ cd fineract-loan-origination
 
 == Database
 
-Start PostgreSQL using the provided Docker Compose file:
+Start only the PostgreSQL service from the provided Docker Compose file:
 
 [source,bash]
 ----
-docker compose -f docker/docker-compose.yml up -d
+docker compose -f docker/docker-compose.yml up -d los-db
 ----
 
 This starts PostgreSQL on port **5433** with:
@@ -58,10 +58,33 @@ This starts PostgreSQL on port **5433** with:
 
 [source,bash]
 ----
+# Run after setting profile and DB/Fineract environment variables below.
 ./mvnw spring-boot:run
 ----
 
 The backend starts on **http://localhost:8082**.
+
+For a local workflow that must not call Fineract, activate the `dev` profile and explicitly enable
+the mock adapter. In PowerShell, set the local database connection and profile before starting the
+backend:
+
+[source,powershell]
+----
+$env:SPRING_PROFILES_ACTIVE = 'dev'
+$env:LOS_DEPLOYMENT_ENVIRONMENT = 'development'
+$env:FINERACT_MOCK_ENABLED = 'true'
+$env:DB_URL = 'jdbc:postgresql://localhost:5433/los_db'
+$env:DB_USERNAME = 'los_user'
+$env:DB_PASSWORD = 'los_password'
+.\mvnw.cmd spring-boot:run
+----
+
+Use synthetic data only. The mock adapter simulates loans; it does not create any record in
+Fineract. Staff login still validates against the configured Fineract authentication endpoint, so
+the mock disbursement adapter alone does not provide a complete staff-login experience. The
+automated fast Cucumber suite supplies test identities and does not need a running Fineract server.
+For real Fineract tests, provision a dedicated disposable non-production tenant and fixtures as
+described in link:real-fineract-cucumber.adoc[Real Fineract Cucumber Suite].
 
 Verify it is running:
 
@@ -88,7 +111,9 @@ The frontend starts on **http://localhost:4200** and proxies API requests to por
 1. Open the project root directory as a Maven project.
 2. Set the Project SDK to Java 21 under **File → Project Structure**.
 3. Run `LoanOriginationApplication` directly from the IDE.
-4. Set the environment variable `JWT_SECRET` in the run configuration if the default in `application.yml` is not sufficient.
+4. For local development, activate the `dev` profile. Use environment variables for the database
+   connection and set `FINERACT_MOCK_ENABLED=true` only when you intend to use simulated loan
+   operations. Never use development fallback credentials in a shared or production environment.
 
 === VS Code
 
@@ -100,7 +125,8 @@ For the frontend, open the `frontend/` folder in a terminal and run `npm start`.
 
 **Port 8082 already in use** — change `server.port` in `src/main/resources/application.yml`.
 
-**Database connection fails** — verify the container is running with `docker ps` and that `docker-compose.yml` maps port 5433.
+**Database connection fails** — verify the `los-db` container is running with `docker ps`, and use
+the mapped host port 5433 in `DB_URL`.
 
 **npm install fails** — clear cache and retry:
 

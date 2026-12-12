@@ -132,6 +132,44 @@ class RestFineractLoanApiClientTest {
   }
 
   @Test
+  void readsConfiguredClientIdentityThroughRestAdapter() {
+    try (LocalServer server =
+        new LocalServer(200, "{\"id\":44,\"displayName\":\"Test client\",\"active\":true}", 0)) {
+      final var response = client(properties(server.url())).getClientById(44L);
+      assertThat(response.getId()).isEqualTo(44L);
+      assertThat(response.getDisplayName()).isEqualTo("Test client");
+      assertThat(response.getActive()).isTrue();
+      assertThat(server.path.get()).isEqualTo("/fineract-provider/api/v1/clients/44");
+    }
+  }
+
+  @Test
+  void financialPostRedirectIsNotFollowedAndRequiresReconciliation() {
+    try (LocalServer target = new LocalServer(200, "{\"loanId\":88}", 0);
+        LocalServer origin = new LocalServer(302, "", 0, target.url() + "/redirected")) {
+      final RestFineractLoanApiClient client = client(properties(origin.url()));
+
+      assertThatThrownBy(
+              () ->
+                  client.disburseLoan(
+                      88L,
+                      FineractLoanRequest.builder()
+                          .actualDisbursementDate("03 December 2026")
+                          .transactionAmount(new java.math.BigDecimal("750.00"))
+                          .externalId("LOS-DISB-operation-redirect")
+                          .build()))
+          .isInstanceOf(FineractIntegrationException.class)
+          .satisfies(
+              failure ->
+                  assertThat(((FineractIntegrationException) failure).getRetrySafety())
+                      .isEqualTo(FineractRetrySafety.RECONCILE_BEFORE_RETRY));
+
+      assertThat(origin.requestCount.get()).isEqualTo(1);
+      assertThat(target.requestCount.get()).isZero();
+    }
+  }
+
+  @Test
   void retrievesLoanByIdAndExternalReferenceAndParsesDisbursementTransaction() throws Exception {
     final String loanJson =
         "{\"id\":99,\"externalId\":\"LOS-ref-99\",\"clientId\":4,\"loanProductId\":17,"
@@ -588,6 +626,7 @@ class RestFineractLoanApiClientTest {
   private static final class LocalServer implements AutoCloseable {
 
     private final HttpServer server;
+    private final String redirectLocation;
     private final AtomicReference<String> path = new AtomicReference<>();
     private final AtomicReference<String> authorization = new AtomicReference<>();
     private final AtomicReference<String> tenant = new AtomicReference<>();
@@ -598,6 +637,12 @@ class RestFineractLoanApiClientTest {
     private final AtomicInteger requestCount = new AtomicInteger();
 
     private LocalServer(final int status, final String body, final long delayMs) {
+      this(status, body, delayMs, null);
+    }
+
+    private LocalServer(
+        final int status, final String body, final long delayMs, final String redirectLocation) {
+      this.redirectLocation = redirectLocation;
       try {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
       } catch (IOException exception) {
@@ -613,6 +658,9 @@ class RestFineractLoanApiClientTest {
               } catch (InterruptedException exception) {
                 Thread.currentThread().interrupt();
               }
+            }
+            if (redirectLocation != null) {
+              exchange.getResponseHeaders().add("Location", redirectLocation);
             }
             respond(exchange, status, body);
           });

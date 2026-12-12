@@ -243,7 +243,11 @@ public class DisbursementOperationPersistence {
       final UUID owner,
       final DisbursementOperationAttempt attempt,
       final boolean reconciliation,
-      final Long transactionId) {
+      final Long transactionId,
+      final java.time.LocalDate actualDisbursementDate) {
+    if (actualDisbursementDate == null) {
+      throw new IllegalStateException("Verified disbursement transaction date is required.");
+    }
     requireUpdated(
         operationRepository.completeAfterVerification(
             operation.getId(), operation.getTenantId(), owner, operation.getFencingToken()));
@@ -256,6 +260,7 @@ public class DisbursementOperationPersistence {
     if (application.getStatus() != LoanApplicationStatus.DISBURSED) {
       stateMachine.transition(application, LoanApplicationStatus.DISBURSED);
     }
+    application.setActualDisbursementDate(actualDisbursementDate);
     applicationRepository.save(application);
     outcome(
         attempt,

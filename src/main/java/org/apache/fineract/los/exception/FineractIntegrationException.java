@@ -29,6 +29,7 @@ public class FineractIntegrationException extends RestClientException {
     DISBURSE_LOAN,
     GET_LOAN_PRODUCT,
     GET_LOAN_PRODUCT_TEMPLATE,
+    GET_CLIENT,
     GET_LOAN_APPLICATION_TEMPLATE,
     GET_LOAN,
     GET_LOAN_BY_EXTERNAL_REFERENCE,

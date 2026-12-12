@@ -87,6 +87,9 @@ public interface LoanApplicationRepository extends JpaRepository<LoanApplication
    */
   Page<LoanApplication> findAllByTenantId(String tenantId, Pageable pageable);
 
+  Page<LoanApplication> findAllByTenantIdAndStatus(
+      String tenantId, LoanApplicationStatus status, Pageable pageable);
+
   /**
    * Returns a paginated list of applications filtered by status.
    *

@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.fineract.los.bridge.dto.FineractClientDetailsResponse;
 import org.apache.fineract.los.bridge.dto.FineractLoanApplicationTemplateResponse;
 import org.apache.fineract.los.bridge.dto.FineractLoanCreateRequest;
 import org.apache.fineract.los.bridge.dto.FineractLoanCreateResponse;
@@ -130,6 +131,7 @@ public class RestFineractLoanApiClient implements FineractLoanApiClient {
             .setConnectionManager(connectionManager)
             .setDefaultRequestConfig(requestConfig)
             .disableAutomaticRetries()
+            .disableRedirectHandling()
             .build();
     final HttpComponentsClientHttpRequestFactory requestFactory =
         new HttpComponentsClientHttpRequestFactory(httpClient);
@@ -166,6 +168,24 @@ public class RestFineractLoanApiClient implements FineractLoanApiClient {
                 .uri("/loanproducts/template")
                 .retrieve()
                 .body(FineractLoanProductTemplateResponse.class));
+  }
+
+  @Override
+  public FineractClientDetailsResponse getClientById(final Long clientId) {
+    requirePositiveId(clientId, "clientId");
+    final FineractClientDetailsResponse client =
+        execute(
+            FineractIntegrationException.Operation.GET_CLIENT,
+            () ->
+                restClient
+                    .get()
+                    .uri("/clients/{clientId}", clientId)
+                    .retrieve()
+                    .body(FineractClientDetailsResponse.class));
+    if (client.getId() == null || !clientId.equals(client.getId())) {
+      throw invalidResponse(FineractIntegrationException.Operation.GET_CLIENT, null);
+    }
+    return client;
   }
 
   @Override
@@ -493,6 +513,7 @@ public class RestFineractLoanApiClient implements FineractLoanApiClient {
     return switch (operation) {
       case GET_LOAN_PRODUCT,
           GET_LOAN_PRODUCT_TEMPLATE,
+          GET_CLIENT,
           GET_LOAN_APPLICATION_TEMPLATE,
           GET_LOAN,
           GET_LOAN_BY_EXTERNAL_REFERENCE,

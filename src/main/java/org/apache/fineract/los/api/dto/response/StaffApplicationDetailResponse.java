@@ -20,6 +20,7 @@
 package org.apache.fineract.los.api.dto.response;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import lombok.Builder;
@@ -44,12 +45,7 @@ public class StaffApplicationDetailResponse {
 
   // Applicant fields
   private final String applicantName;
-  private final String nationalId;
   private final Long fineractClientId;
-  private final BigDecimal monthlyIncome;
-  private final String employmentStatus;
-  private final Integer employmentDurationMonths;
-  private final BigDecimal existingLoanObligations;
 
   // ---- Credit score (null until UNDER_REVIEW) ----
   private final CreditScoreSummary creditScore;
@@ -63,7 +59,10 @@ public class StaffApplicationDetailResponse {
   // ---- Fineract disbursement ----
   private final Long fineractLoanId;
   private final String fineractIntegrationStatus;
-  private final LocalDateTime disbursedAt;
+  private final LocalDate approvedOnDate;
+  private final LocalDate expectedDisbursementDate;
+  private final LocalDate submittedOnDate;
+  private final LocalDate actualDisbursementDate;
 
   // ---- Nested types ----
 

@@ -23,6 +23,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import org.apache.fineract.los.bridge.dto.FineractCodeValue;
 import org.apache.fineract.los.bridge.dto.FineractCurrencyData;
 import org.apache.fineract.los.bridge.dto.FineractLoanApplicationTemplateResponse;
@@ -40,11 +42,15 @@ class LoanProductTermsValidatorTest {
   @BeforeEach
   void setUp() {
     application = new LoanApplication();
-    application.setStatus(org.apache.fineract.los.domain.enums.LoanApplicationStatus.APPROVED);
+    application.setStatus(org.apache.fineract.los.domain.enums.LoanApplicationStatus.DRAFT);
     application.setFineractLoanProductId(7L);
     application.setRequestedAmount(new BigDecimal("500.00"));
     application.setCurrency("USD");
     application.setTenorMonths(12);
+    application.setExpectedDisbursementDate(LocalDate.of(2026, 12, 20));
+    application.setStatus(org.apache.fineract.los.domain.enums.LoanApplicationStatus.SUBMITTED);
+    application.setSubmittedAt(LocalDateTime.of(2026, 12, 1, 10, 0));
+    application.setStatus(org.apache.fineract.los.domain.enums.LoanApplicationStatus.APPROVED);
 
     product = new FineractLoanProductResponse();
     product.setId(7L);

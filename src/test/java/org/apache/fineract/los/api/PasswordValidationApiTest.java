@@ -56,6 +56,8 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 @ExtendWith({MockitoExtension.class, OutputCaptureExtension.class})
 class PasswordValidationApiTest {
 
+  private static final String TENANT_HEADER = "X-Fineract-Platform-TenantId";
+
   @Mock private CustomerCredentialRepository customerCredentialRepository;
   @Mock private PasswordEncoder passwordEncoder;
   @Mock private PasswordValidator passwordValidator;
@@ -101,6 +103,7 @@ class PasswordValidationApiTest {
         mockMvc
             .perform(
                 post("/api/v1/admin/customers")
+                    .header(TENANT_HEADER, "default")
                     .contentType(MediaType.APPLICATION_JSON)
                     .content(request))
             .andExpect(status().isBadRequest())
@@ -131,6 +134,7 @@ class PasswordValidationApiTest {
     mockMvc
         .perform(
             post("/api/v1/admin/customers")
+                .header(TENANT_HEADER, "default")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(request))
         .andExpect(status().isBadRequest())
@@ -157,6 +161,7 @@ class PasswordValidationApiTest {
         mockMvc
             .perform(
                 post("/api/v1/admin/customers")
+                    .header(TENANT_HEADER, "default")
                     .contentType(MediaType.APPLICATION_JSON)
                     .content(request))
             .andExpect(status().isBadRequest())
@@ -190,6 +195,7 @@ class PasswordValidationApiTest {
         mockMvc
             .perform(
                 post("/api/v1/admin/staff")
+                    .header(TENANT_HEADER, "default")
                     .contentType(MediaType.APPLICATION_JSON)
                     .content(request))
             .andExpect(status().isBadRequest())
@@ -220,7 +226,10 @@ class PasswordValidationApiTest {
 
     mockMvc
         .perform(
-            post("/api/v1/admin/staff").contentType(MediaType.APPLICATION_JSON).content(request))
+            post("/api/v1/admin/staff")
+                .header(TENANT_HEADER, "default")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(request))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.message").value(LosErrorConstants.MSG_REQUEST_VALIDATION_FAILED))
         .andExpect(jsonPath("$.details", contains(startsWith("password: "))));
@@ -246,6 +255,7 @@ class PasswordValidationApiTest {
         mockMvc
             .perform(
                 post("/api/v1/admin/staff")
+                    .header(TENANT_HEADER, "default")
                     .contentType(MediaType.APPLICATION_JSON)
                     .content(request))
             .andExpect(status().isBadRequest())
@@ -272,14 +282,18 @@ class PasswordValidationApiTest {
     final StaffCredential staff =
         new StaffCredential("alice", "password-hash", "alice@example.com", "ROLE_STAFF", "default");
 
-    when(staffCredentialRepository.findById(1L)).thenReturn(Optional.of(staff));
+    when(staffCredentialRepository.findByIdAndTenantId(1L, "default"))
+        .thenReturn(Optional.of(staff));
 
     when(passwordValidator.validate("short", "alice", "alice@example.com"))
         .thenReturn(new PasswordValidationResult(List.of(PasswordValidationError.TOO_SHORT)));
 
     mockMvc
         .perform(
-            patch("/api/v1/admin/staff/1").contentType(MediaType.APPLICATION_JSON).content(request))
+            patch("/api/v1/admin/staff/1")
+                .header(TENANT_HEADER, "default")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(request))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.message").value(LosErrorConstants.MSG_WEAK_PASSWORD))
         .andExpect(jsonPath("$.details", contains(LosErrorConstants.MSG_PASSWORD_TOO_SHORT)));

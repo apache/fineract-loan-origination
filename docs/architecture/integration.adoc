@@ -25,12 +25,15 @@ toc::[]
 
 == Overview
 
-The LOS integrates with Apache Fineract at exactly two points:
+The LOS integrates with Apache Fineract for:
 
 1. **Staff authentication** — staff credentials are validated against Fineract's `/api/v1/authentication` endpoint at login time.
-2. **Loan disbursement** — an `APPROVED` application is coordinated through a durable create/approve/disburse operation and verified against Fineract loan and transaction reads.
+2. **Client/product validation** — the selected client, product, and loan templates are read before loan creation.
+3. **Loan lifecycle and recovery** — an `APPROVED` application is coordinated through a durable create/approve/disburse operation and verified against Fineract loan and transaction reads.
 
-Fineract is treated as an external system. The LOS does not share a database with it and does not depend on Fineract for any part of the origination workflow other than these two calls.
+Fineract is treated as an external system. The LOS does not share a database with it. Client,
+staff, role, and loan-product records are provisioned in Fineract; the current LOS adapter does not
+create these fixtures.
 
 == Ports and Adapters
 
@@ -56,7 +59,9 @@ The active adapter is selected via configuration (`los.fineract.mock-enabled`).
 
 == Staff Authentication Integration
 
-Staff credentials are never stored in the LOS. On each staff login request, `FineractCredentialValidationService` forwards the username and password to Fineract's authentication endpoint.
+On each staff login request, `FineractCredentialValidationService` forwards the username and
+password to Fineract's authentication endpoint. LOS-local staff-management records exist separately
+and do not provision or authenticate Fineract staff.
 
 [source]
 ----

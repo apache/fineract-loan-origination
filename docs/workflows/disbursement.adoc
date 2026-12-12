@@ -109,11 +109,14 @@ implementation supports month-based terms and monthly repayment schedules; inter
 and multi-disbursement products are rejected because the LOS does not capture the extra required
 terms.
 
-The LOS model currently has no approved disbursement-date field. The implementation snapshots the
-current date for Fineract submission, approval, expected-disbursement, and disbursement requests.
-Whether the staff action itself authorizes “disburse today,” or the date must be captured and
-approved with the application, is a product-policy decision. Do not treat this behavior as
-production-approved until that policy is resolved.
+New applications must persist an explicit expected disbursement date. The submitted date is recorded
+when the application is submitted; the final approval date comes from the recorded final approval
+decision timestamp. The actual disbursement date is set only after
+the loan and its uniquely correlated transaction are verified; it is read from that transaction,
+not inferred from the LOS update timestamp. Expected dates are immutable once recorded. Historical
+applications retain NULL expected/actual dates and cannot enter the Fineract workflow until an
+institution-approved remediation/reapproval process supplies valid terms. The deployment must still
+confirm Fineract business-date and backdating rules for its configured tenant.
 
 == Failure and recovery
 
@@ -148,10 +151,26 @@ deployment secret management. Do not disable certificate or hostname validation.
 Fineract version must be verified to support the external-reference lookup and response fields used
 for reconciliation; no target instance has been verified by this documentation.
 
-PostgreSQL 15 is the supported database. Flyway migrations V1 through V12 create the schema,
-including the durable operation tables and validated-terms snapshot. Use a disposable PostgreSQL 15
-database for migration and repository integration tests. The repository integration tests use
-Testcontainers with `postgres:15-alpine`; they require an available Docker daemon.
+PostgreSQL 15 is the supported database. Flyway migrations V1 through V18 create the schema:
+V11–V15 add the operation journal, immutable validated terms, transaction external-ID persistence,
+global uniqueness, and structured error-code history; V16 adds nullable expected/approved/verified
+date columns without inventing dates for historical rows; V17 adds a PostgreSQL sequence for
+concurrent application-reference allocation; V18 records the submission timestamp without
+backfilling from creation timestamps. Use a disposable PostgreSQL 15 database for migration
+and repository integration tests. The repository integration tests use Testcontainers with
+`postgres:15-alpine`; they require an available Docker daemon.
+
+Before applying V14 to an existing database, run this read-only preflight. Resolve duplicates only
+through an approved data/reconciliation process; do not delete or rewrite rows to force migration:
+
+[source,sql]
+----
+SELECT disbursement_transaction_external_id, COUNT(*) AS occurrences
+  FROM fineract_disbursement_operation
+ WHERE disbursement_transaction_external_id IS NOT NULL
+ GROUP BY disbursement_transaction_external_id
+HAVING COUNT(*) > 1;
+----
 
 The configured Hikari pool has a maximum of 20 connections, minimum idle of 5, and a 30-second
 connection timeout. Fineract calls use a 5-second connect timeout and 10-second response timeout;

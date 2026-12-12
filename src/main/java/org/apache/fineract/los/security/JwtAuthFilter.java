@@ -25,6 +25,7 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletRequestWrapper;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import lombok.RequiredArgsConstructor;
@@ -68,9 +69,16 @@ public class JwtAuthFilter implements jakarta.servlet.Filter {
       final String correlationId = claims.get(CLAIM_CORRELATION_ID, String.class);
       final String userType = claims.get(CLAIM_USER_TYPE, String.class);
 
+      if (username == null || username.isBlank() || jwtTenantId == null || jwtTenantId.isBlank()) {
+        SecurityContextHolder.clearContext();
+        ((HttpServletResponse) response)
+            .sendError(HttpServletResponse.SC_UNAUTHORIZED, "Invalid or expired token");
+        return;
+      }
+
       // SECURITY: Validate JWT tenantId matches request header to prevent cross-tenant access
       final String headerTenantId = httpRequest.getHeader(TENANT_HEADER);
-      if (jwtTenantId != null && headerTenantId != null && !jwtTenantId.equals(headerTenantId)) {
+      if (headerTenantId != null && !jwtTenantId.equals(headerTenantId)) {
         SecurityContextHolder.clearContext();
         ((HttpServletResponse) response)
             .sendError(
@@ -97,16 +105,29 @@ public class JwtAuthFilter implements jakarta.servlet.Filter {
       if ("STAFF".equals(userType)) {
         // Staff user - extract LOS role
         final String losRole = claims.get(CLAIM_LOS_ROLE, String.class);
+        if (!java.util.Set.of("ROLE_LOAN_OFFICER", "ROLE_CREDIT_COMMITTEE", "ROLE_BRANCH_MANAGER")
+            .contains(losRole)) {
+          SecurityContextHolder.clearContext();
+          ((HttpServletResponse) response)
+              .sendError(HttpServletResponse.SC_UNAUTHORIZED, "Invalid or expired token");
+          return;
+        }
         final StaffPrincipal staffPrincipal = new StaffPrincipal(username, jwtTenantId, losRole);
         authentication =
             UsernamePasswordAuthenticationToken.authenticated(
                 staffPrincipal, null, staffPrincipal.getAuthorities());
         MDC.put("userType", "STAFF");
         MDC.put("losRole", losRole != null ? losRole : "UNKNOWN");
-      } else {
+      } else if ("CUSTOMER".equals(userType)) {
         // Customer user - extract client ID
         final Number clientIdNum = claims.get(CLAIM_CLIENT_ID, Number.class);
         final Long clientId = clientIdNum != null ? clientIdNum.longValue() : null;
+        if (clientId == null || clientId <= 0) {
+          SecurityContextHolder.clearContext();
+          ((HttpServletResponse) response)
+              .sendError(HttpServletResponse.SC_UNAUTHORIZED, "Invalid or expired token");
+          return;
+        }
         final CustomerPrincipal customerPrincipal =
             new CustomerPrincipal(username, null, clientId, jwtTenantId, username);
         authentication =
@@ -116,11 +137,31 @@ public class JwtAuthFilter implements jakarta.servlet.Filter {
         if (clientId != null) {
           MDC.put("clientId", String.valueOf(clientId));
         }
+      } else {
+        SecurityContextHolder.clearContext();
+        ((HttpServletResponse) response)
+            .sendError(HttpServletResponse.SC_UNAUTHORIZED, "Invalid or expired token");
+        return;
       }
 
       SecurityContextHolder.getContext().setAuthentication(authentication);
 
-      chain.doFilter(request, response);
+      final HttpServletRequest tenantBoundRequest;
+      if (headerTenantId == null) {
+        tenantBoundRequest =
+            new HttpServletRequestWrapper(httpRequest) {
+              @Override
+              public String getHeader(final String name) {
+                if (TENANT_HEADER.equalsIgnoreCase(name)) {
+                  return jwtTenantId;
+                }
+                return super.getHeader(name);
+              }
+            };
+      } else {
+        tenantBoundRequest = httpRequest;
+      }
+      chain.doFilter(tenantBoundRequest, response);
     } catch (JwtService.InvalidJwtException e) {
       SecurityContextHolder.clearContext();
       ((HttpServletResponse) response)

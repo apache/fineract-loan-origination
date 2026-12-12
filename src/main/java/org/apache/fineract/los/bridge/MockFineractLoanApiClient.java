@@ -28,7 +28,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.fineract.los.bridge.dto.FineractClientDetailsResponse;
 import org.apache.fineract.los.bridge.dto.FineractLoanApplicationTemplateResponse;
 import org.apache.fineract.los.bridge.dto.FineractLoanCreateRequest;
 import org.apache.fineract.los.bridge.dto.FineractLoanCreateResponse;
@@ -38,6 +41,9 @@ import org.apache.fineract.los.bridge.dto.FineractLoanProductTemplateResponse;
 import org.apache.fineract.los.bridge.dto.FineractLoanRequest;
 import org.apache.fineract.los.bridge.dto.FineractLoanResponse;
 import org.apache.fineract.los.bridge.dto.FineractLoanTransactionResponse;
+import org.apache.fineract.los.exception.FineractErrorClassification;
+import org.apache.fineract.los.exception.FineractIntegrationException;
+import org.apache.fineract.los.exception.FineractRetrySafety;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -57,9 +63,60 @@ import org.springframework.stereotype.Component;
 @ConditionalOnProperty(prefix = "los.fineract", name = "mock-enabled", havingValue = "true")
 public class MockFineractLoanApiClient implements FineractLoanApiClient {
 
+  public enum FailurePoint {
+    NONE,
+    AFTER_CREATE,
+    AFTER_APPROVAL,
+    AFTER_DISBURSEMENT
+  }
+
+  public enum EvidenceMode {
+    NORMAL,
+    MISSING,
+    DUPLICATE,
+    MISMATCHED_AMOUNT,
+    MISMATCHED_LOAN,
+    REVERSED
+  }
+
   private static final long MOCK_OFFICE_ID = 1L;
   private final JdbcTemplate jdbcTemplate;
   private final Map<Long, FineractLoanDetailsResponse> mockLoans = new ConcurrentHashMap<>();
+  private final AtomicInteger createPostCount = new AtomicInteger();
+  private final AtomicInteger approvePostCount = new AtomicInteger();
+  private final AtomicInteger disbursePostCount = new AtomicInteger();
+  private final AtomicReference<FailurePoint> failurePoint =
+      new AtomicReference<>(FailurePoint.NONE);
+  private volatile EvidenceMode evidenceMode = EvidenceMode.NORMAL;
+
+  public void resetScenario() {
+    mockLoans.clear();
+    createPostCount.set(0);
+    approvePostCount.set(0);
+    disbursePostCount.set(0);
+    failurePoint.set(FailurePoint.NONE);
+    evidenceMode = EvidenceMode.NORMAL;
+  }
+
+  public void failAfter(final FailurePoint point) {
+    failurePoint.set(point);
+  }
+
+  public void setEvidenceMode(final EvidenceMode mode) {
+    evidenceMode = mode;
+  }
+
+  public int getCreatePostCount() {
+    return createPostCount.get();
+  }
+
+  public int getApprovePostCount() {
+    return approvePostCount.get();
+  }
+
+  public int getDisbursePostCount() {
+    return disbursePostCount.get();
+  }
 
   public MockFineractLoanApiClient(final JdbcTemplate jdbcTemplate) {
     this.jdbcTemplate = jdbcTemplate;
@@ -74,15 +131,11 @@ public class MockFineractLoanApiClient implements FineractLoanApiClient {
 
   @Override
   public FineractLoanCreateResponse createLoan(final FineractLoanCreateRequest request) {
+    createPostCount.incrementAndGet();
     final Long fakeLoanId =
         jdbcTemplate.queryForObject("SELECT nextval('mock_fineract_loan_id_seq')", Long.class);
 
-    log.warn(
-        "MOCK Fineract loan creation response. clientId={} productId={} principal={} mockLoanId={}",
-        request.getClientId(),
-        request.getProductId(),
-        request.getPrincipal(),
-        fakeLoanId);
+    log.warn("MOCK Fineract loan creation response. mockLoanId={}", fakeLoanId);
 
     final FineractLoanDetailsResponse loan = new FineractLoanDetailsResponse();
     loan.setId(fakeLoanId);
@@ -112,6 +165,8 @@ public class MockFineractLoanApiClient implements FineractLoanApiClient {
         status("loanStatusType.submitted.and.pending.approval", "Submitted and pending approval"));
     loan.setTransactions(new ArrayList<>());
     mockLoans.put(fakeLoanId, loan);
+    failAfterSideEffect(
+        FailurePoint.AFTER_CREATE, FineractIntegrationException.Operation.CREATE_LOAN);
 
     return FineractLoanCreateResponse.builder()
         .officeId(MOCK_OFFICE_ID)
@@ -123,6 +178,7 @@ public class MockFineractLoanApiClient implements FineractLoanApiClient {
 
   @Override
   public FineractLoanResponse approveLoan(final Long loanId, final FineractLoanRequest request) {
+    approvePostCount.incrementAndGet();
     log.warn(
         "MOCK Fineract loan approval response. loanId={} approvedOnDate={}",
         loanId,
@@ -132,11 +188,14 @@ public class MockFineractLoanApiClient implements FineractLoanApiClient {
     if (loan != null) {
       loan.setStatus(status("loanStatusType.approved", "Approved"));
     }
+    failAfterSideEffect(
+        FailurePoint.AFTER_APPROVAL, FineractIntegrationException.Operation.APPROVE_LOAN);
     return FineractLoanResponse.builder().loanId(loanId).resourceId(loanId).build();
   }
 
   @Override
   public FineractLoanResponse disburseLoan(final Long loanId, final FineractLoanRequest request) {
+    disbursePostCount.incrementAndGet();
     log.warn(
         "MOCK Fineract loan disbursement response. loanId={} actualDisbursementDate={}",
         loanId,
@@ -145,23 +204,47 @@ public class MockFineractLoanApiClient implements FineractLoanApiClient {
     final FineractLoanDetailsResponse loan = mockLoans.get(loanId);
     if (loan != null) {
       loan.setStatus(status("loanStatusType.active", "Active"));
-      final FineractLoanTransactionResponse transaction = new FineractLoanTransactionResponse();
-      transaction.setId(loanId);
-      transaction.setAmount(request.getTransactionAmount());
-      transaction.setExternalId(request.getExternalId());
-      final LocalDate disbursementDate =
-          LocalDate.parse(
-              request.getActualDisbursementDate(),
-              DateTimeFormatter.ofPattern("dd MMMM yyyy", Locale.ENGLISH));
-      transaction.setDate(
-          List.of(
-              disbursementDate.getYear(),
-              disbursementDate.getMonthValue(),
-              disbursementDate.getDayOfMonth()));
-      transaction.setType(status("loanTransactionType.disbursement", "Disbursement"));
-      transaction.getType().setDisbursement(true);
-      loan.getTransactions().add(transaction);
+      if (evidenceMode == EvidenceMode.MISMATCHED_LOAN) {
+        loan.setClientId(loan.getClientId() + 1);
+      }
+      if (evidenceMode != EvidenceMode.MISSING) {
+        final FineractLoanTransactionResponse transaction = new FineractLoanTransactionResponse();
+        transaction.setId(loanId);
+        transaction.setAmount(
+            evidenceMode == EvidenceMode.MISMATCHED_AMOUNT
+                ? request.getTransactionAmount().add(java.math.BigDecimal.ONE)
+                : request.getTransactionAmount());
+        transaction.setExternalId(request.getExternalId());
+        final LocalDate disbursementDate =
+            LocalDate.parse(
+                request.getActualDisbursementDate(),
+                DateTimeFormatter.ofPattern("dd MMMM yyyy", Locale.ENGLISH));
+        transaction.setDate(
+            List.of(
+                disbursementDate.getYear(),
+                disbursementDate.getMonthValue(),
+                disbursementDate.getDayOfMonth()));
+        transaction.setType(status("loanTransactionType.disbursement", "Disbursement"));
+        transaction.getType().setDisbursement(true);
+        if (evidenceMode == EvidenceMode.REVERSED) {
+          transaction.setManuallyReversed(true);
+          transaction.setReversedOnDate(transaction.getDate());
+        }
+        loan.getTransactions().add(transaction);
+        if (evidenceMode == EvidenceMode.DUPLICATE) {
+          final FineractLoanTransactionResponse duplicate = new FineractLoanTransactionResponse();
+          duplicate.setId(loanId + 1);
+          duplicate.setAmount(transaction.getAmount());
+          duplicate.setExternalId(request.getExternalId() + "-duplicate");
+          duplicate.setDate(transaction.getDate());
+          duplicate.setType(status("loanTransactionType.disbursement", "Disbursement"));
+          duplicate.getType().setDisbursement(true);
+          loan.getTransactions().add(duplicate);
+        }
+      }
     }
+    failAfterSideEffect(
+        FailurePoint.AFTER_DISBURSEMENT, FineractIntegrationException.Operation.DISBURSE_LOAN);
     return FineractLoanResponse.builder().loanId(loanId).resourceId(loanId).build();
   }
 
@@ -187,6 +270,15 @@ public class MockFineractLoanApiClient implements FineractLoanApiClient {
     product.setIsInterestRecalculationEnabled(false);
     product.setMultiDisburseLoan(false);
     return product;
+  }
+
+  @Override
+  public FineractClientDetailsResponse getClientById(final Long clientId) {
+    final FineractClientDetailsResponse response = new FineractClientDetailsResponse();
+    response.setId(clientId);
+    response.setDisplayName("Mock client " + clientId);
+    response.setActive(true);
+    return response;
   }
 
   @Override
@@ -257,6 +349,20 @@ public class MockFineractLoanApiClient implements FineractLoanApiClient {
     status.setCode(code);
     status.setValue(value);
     return status;
+  }
+
+  private void failAfterSideEffect(
+      final FailurePoint point, final FineractIntegrationException.Operation operation) {
+    if (failurePoint.compareAndSet(point, FailurePoint.NONE)) {
+      throw new FineractIntegrationException(
+          operation,
+          504,
+          FineractErrorClassification.TIMEOUT,
+          "MOCK_TIMEOUT",
+          null,
+          FineractRetrySafety.RECONCILE_BEFORE_RETRY,
+          new java.util.concurrent.TimeoutException("Simulated mock response timeout"));
+    }
   }
 
   private static org.apache.fineract.los.bridge.dto.FineractCodeValue codeValue(final Integer id) {

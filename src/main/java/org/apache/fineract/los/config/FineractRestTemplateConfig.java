@@ -59,6 +59,7 @@ public class FineractRestTemplateConfig {
             .setConnectionManager(connectionManager)
             .setDefaultRequestConfig(requestConfig)
             .disableAutomaticRetries()
+            .disableRedirectHandling()
             .build();
     final HttpComponentsClientHttpRequestFactory requestFactory =
         new HttpComponentsClientHttpRequestFactory(httpClient);

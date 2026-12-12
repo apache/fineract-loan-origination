@@ -36,6 +36,7 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Optional;
@@ -100,7 +101,12 @@ class DisbursementBridgeServiceTest {
     application.setId(42L);
     application.setApplicationRef("LOS-2026-00001");
     application.setTenantId(TENANT);
+    application.setExpectedDisbursementDate(LocalDate.of(2026, 12, 11));
+    application.setStatus(LoanApplicationStatus.SUBMITTED);
+    application.setSubmittedAt(LocalDateTime.of(2026, 12, 1, 9, 30));
     application.setStatus(LoanApplicationStatus.APPROVED);
+    application.setApprovedOnDate(LocalDate.of(2026, 12, 10));
+    application.setCreatedAt(LocalDateTime.of(2026, 12, 1, 9, 30));
     application.setRequestedAmount(new BigDecimal("500.00"));
     application.setCurrency("USD");
     application.setTenorMonths(12);
@@ -259,7 +265,8 @@ class DisbursementBridgeServiceTest {
                             == 0));
     verify(fineract).getLoanTransactionByExternalId(LOAN_ID, TRANSACTION_EXTERNAL_ID);
     verify(persistence)
-        .completeVerification(eq(verifyClaim), any(UUID.class), any(), eq(false), eq(991L));
+        .completeVerification(
+            eq(verifyClaim), any(UUID.class), any(), eq(false), eq(991L), eq(expectedDate()));
   }
 
   @Test
@@ -775,7 +782,8 @@ class DisbursementBridgeServiceTest {
     verify(persistence)
         .operatorActionRequired(
             eq(verifyClaim), any(UUID.class), any(), any(), any(), any(), eq(LOAN_ID), any());
-    verify(persistence, never()).completeVerification(any(), any(), any(), anyBoolean(), any());
+    verify(persistence, never())
+        .completeVerification(any(), any(), any(), anyBoolean(), any(), any(LocalDate.class));
   }
 
   @Test
@@ -823,7 +831,8 @@ class DisbursementBridgeServiceTest {
     verify(persistence)
         .operatorActionRequired(
             eq(verifyClaim), any(UUID.class), any(), any(), any(), any(), eq(LOAN_ID), any());
-    verify(persistence, never()).completeVerification(any(), any(), any(), anyBoolean(), any());
+    verify(persistence, never())
+        .completeVerification(any(), any(), any(), anyBoolean(), any(), any(LocalDate.class));
   }
 
   @ParameterizedTest
@@ -876,7 +885,8 @@ class DisbursementBridgeServiceTest {
     verify(persistence)
         .operatorActionRequired(
             eq(verifyClaim), any(UUID.class), any(), any(), any(), any(), eq(LOAN_ID), eq(991L));
-    verify(persistence, never()).completeVerification(any(), any(), any(), anyBoolean(), any());
+    verify(persistence, never())
+        .completeVerification(any(), any(), any(), anyBoolean(), any(), any(LocalDate.class));
   }
 
   @ParameterizedTest
@@ -946,7 +956,8 @@ class DisbursementBridgeServiceTest {
     verify(persistence)
         .operatorActionRequired(
             eq(verifyClaim), any(UUID.class), any(), any(), any(), any(), eq(LOAN_ID), any());
-    verify(persistence, never()).completeVerification(any(), any(), any(), anyBoolean(), any());
+    verify(persistence, never())
+        .completeVerification(any(), any(), any(), anyBoolean(), any(), any(LocalDate.class));
   }
 
   private void stubThroughCreate(
@@ -1092,6 +1103,10 @@ class DisbursementBridgeServiceTest {
     type.setDisbursement(true);
     transaction.setType(type);
     return transaction;
+  }
+
+  private LocalDate expectedDate() {
+    return LocalDate.of(2026, 12, 11);
   }
 
   private FineractLoanTransactionResponse nonDisbursementTransaction() {

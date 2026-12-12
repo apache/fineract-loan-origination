@@ -21,6 +21,7 @@ package org.apache.fineract.los.bridge;
 
 import java.util.List;
 import java.util.Optional;
+import org.apache.fineract.los.bridge.dto.FineractClientDetailsResponse;
 import org.apache.fineract.los.bridge.dto.FineractLoanApplicationTemplateResponse;
 import org.apache.fineract.los.bridge.dto.FineractLoanCreateRequest;
 import org.apache.fineract.los.bridge.dto.FineractLoanCreateResponse;
@@ -53,6 +54,8 @@ import org.apache.fineract.los.bridge.dto.FineractLoanTransactionResponse;
 public interface FineractLoanApiClient {
 
   FineractLoanProductResponse getLoanProductById(Long productId);
+
+  FineractClientDetailsResponse getClientById(Long clientId);
 
   FineractLoanProductTemplateResponse getLoanProductTemplate();
 
