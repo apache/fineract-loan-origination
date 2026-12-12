@@ -32,10 +32,12 @@ import org.apache.fineract.los.repository.CustomerCredentialRepository;
 import org.apache.fineract.los.validation.PasswordValidationResult;
 import org.apache.fineract.los.validation.PasswordValidator;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
@@ -57,6 +59,8 @@ import org.springframework.web.server.ResponseStatusException;
 @RequiredArgsConstructor
 public class AdminCustomerController {
 
+  private static final String TENANT_HEADER = "X-Fineract-Platform-TenantId";
+
   private final CustomerCredentialRepository credentialRepository;
   private final PasswordEncoder passwordEncoder;
   private final PasswordValidator passwordValidator;
@@ -75,7 +79,11 @@ public class AdminCustomerController {
   @ResponseStatus(HttpStatus.CREATED)
   @PreAuthorize("hasRole('ADMIN')")
   public RegisterCustomerResponse register(
+      @RequestHeader(TENANT_HEADER) final String authenticatedTenant,
       @Valid @RequestBody final RegisterCustomerRequest request) {
+    if (!authenticatedTenant.equals(request.tenantId())) {
+      throw new AccessDeniedException("Tenant identity does not match");
+    }
     final PasswordValidationResult result =
         passwordValidator.validate(request.password(), request.username());
 

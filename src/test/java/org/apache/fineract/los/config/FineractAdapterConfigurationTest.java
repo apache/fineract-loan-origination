@@ -39,7 +39,13 @@ class FineractAdapterConfigurationTest {
               MockFineractLoanApiClient.class,
               RestFineractLoanApiClient.class,
               FineractMockProfileValidator.class,
-              AdapterInjectionConfiguration.class);
+              AdapterInjectionConfiguration.class)
+          .withPropertyValues(
+              "los.fineract.base-url=https://fineract.test",
+              "los.fineract.tenant-id=test-tenant",
+              "los.fineract.tenant-header-name=Fineract-Platform-TenantId",
+              "los.fineract.username=test-service",
+              "los.fineract.password=test-only-password");
 
   @Test
   void selectsRestAdapterWhenMockPropertyIsMissing() {

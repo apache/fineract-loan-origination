@@ -78,6 +78,7 @@ class InputValidationTest {
       CreateLoanApplicationRequest request =
           CreateLoanApplicationRequest.builder()
               .requestedAmount(new BigDecimal("10000.00"))
+              .expectedDisbursementDate(java.time.LocalDate.of(2026, 12, 20))
               .currency("USD")
               .loanPurpose("BUSINESS")
               .tenorMonths(12)
@@ -233,6 +234,7 @@ class InputValidationTest {
     private CreateLoanApplicationRequest.CreateLoanApplicationRequestBuilder buildValidRequest() {
       return CreateLoanApplicationRequest.builder()
           .requestedAmount(new BigDecimal("10000.00"))
+          .expectedDisbursementDate(java.time.LocalDate.of(2026, 12, 20))
           .currency("USD")
           .loanPurpose("BUSINESS")
           .tenorMonths(12)

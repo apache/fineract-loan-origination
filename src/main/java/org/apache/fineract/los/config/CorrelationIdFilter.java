@@ -35,6 +35,7 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
 
   public static final String CORRELATION_ID_HEADER = "X-Correlation-Id";
   public static final String MDC_KEY = "correlationId";
+  private static final String SAFE_CORRELATION_ID = "[A-Za-z0-9._:-]{1,100}";
 
   @Override
   protected void doFilterInternal(
@@ -43,7 +44,7 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
 
     String correlationId = request.getHeader(CORRELATION_ID_HEADER);
 
-    if (!StringUtils.hasText(correlationId)) {
+    if (!StringUtils.hasText(correlationId) || !correlationId.matches(SAFE_CORRELATION_ID)) {
       correlationId = UUID.randomUUID().toString();
     }
 

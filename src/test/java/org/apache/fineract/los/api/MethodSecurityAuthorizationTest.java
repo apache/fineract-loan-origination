@@ -32,6 +32,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import org.apache.fineract.los.bridge.DisbursementBridgeService;
+import org.apache.fineract.los.bridge.FineractClientProperties;
 import org.apache.fineract.los.exception.GlobalExceptionHandler;
 import org.apache.fineract.los.exception.LosErrorConstants;
 import org.apache.fineract.los.repository.ApprovalStageRepository;
@@ -94,7 +95,10 @@ class MethodSecurityAuthorizationTest {
                 withMethodSecurity(new DisbursementController(disbursementBridgeService)),
                 withMethodSecurity(
                     new LoanApplicationController(
-                        loanApplicationService, creditScoringService, approvalWorkflowService)),
+                        loanApplicationService,
+                        creditScoringService,
+                        approvalWorkflowService,
+                        fineractProperties())),
                 withMethodSecurity(new AdminStaffController(staffManagementService)),
                 withMethodSecurity(
                     new ApprovalController(
@@ -149,7 +153,10 @@ class MethodSecurityAuthorizationTest {
     loginAs(loanOfficer());
 
     mockMvc
-        .perform(get("/api/v1/admin/staff").param("tenantId", TENANT_ID))
+        .perform(
+            get("/api/v1/admin/staff")
+                .header(TENANT_HEADER, TENANT_ID)
+                .param("tenantId", TENANT_ID))
         .andExpect(status().isForbidden())
         .andExpect(jsonPath("$.message").value(LosErrorConstants.MSG_ACCESS_DENIED));
 
@@ -179,6 +186,7 @@ class MethodSecurityAuthorizationTest {
     mockMvc
         .perform(
             post("/api/v1/admin/customers")
+                .header(TENANT_HEADER, TENANT_ID)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(
                     """
@@ -222,6 +230,12 @@ class MethodSecurityAuthorizationTest {
 
   private static StaffPrincipal loanOfficer() {
     return new StaffPrincipal("officer1", TENANT_ID, "ROLE_LOAN_OFFICER");
+  }
+
+  private static FineractClientProperties fineractProperties() {
+    final FineractClientProperties properties = new FineractClientProperties();
+    properties.setTenantId(TENANT_ID);
+    return properties;
   }
 
   private static void loginAs(final UserDetails principal) {

@@ -110,7 +110,7 @@ public class RateLimitFilter implements Filter {
       chain.doFilter(request, response);
     } else {
       // Rate limit exceeded - reject request
-      log.warn("Rate limit exceeded for IP [{}] on endpoint [{}]", clientIp, requestUri);
+      log.warn("Rate limit exceeded on endpoint [{}]", requestUri);
 
       httpResponse.setStatus(429); // Too Many Requests
       httpResponse.setHeader("Retry-After", String.valueOf(retryAfterSeconds));
@@ -164,18 +164,10 @@ public class RateLimitFilter implements Filter {
   /**
    * Extracts the client IP address from the request.
    *
-   * <p>Checks X-Forwarded-For header first (for requests behind proxies/load balancers), then falls
-   * back to remote address.
+   * <p>Uses the socket peer address. Forwarded headers are caller-controlled unless the application
+   * is configured with an explicit trusted-proxy chain, which this service does not currently do.
    */
-  private String getClientIp(final HttpServletRequest request) {
-    String ip = request.getHeader("X-Forwarded-For");
-    if (ip != null && !ip.isEmpty()) {
-      // X-Forwarded-For can contain multiple IPs (client, proxy1, proxy2, ...)
-      // Take the first one which is the original client
-      ip = ip.split(",")[0].trim();
-    } else {
-      ip = request.getRemoteAddr();
-    }
-    return ip;
+  static String getClientIp(final HttpServletRequest request) {
+    return request.getRemoteAddr();
   }
 }

@@ -27,28 +27,31 @@ import lombok.RequiredArgsConstructor;
 import org.apache.fineract.los.api.dto.response.CreditScoreResponse;
 import org.apache.fineract.los.api.dto.response.LoanApplicationResponse;
 import org.apache.fineract.los.api.dto.response.StaffApplicationDetailResponse;
+import org.apache.fineract.los.bridge.FineractClientProperties;
 import org.apache.fineract.los.domain.LoanApplication;
+import org.apache.fineract.los.domain.enums.LoanApplicationStatus;
 import org.apache.fineract.los.dto.request.CreateLoanApplicationRequest;
+import org.apache.fineract.los.security.StaffPrincipal;
 import org.apache.fineract.los.service.CreditScoringService;
 import org.apache.fineract.los.service.LoanApplicationService;
 import org.apache.fineract.los.validation.ValidApplicationRef;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
  * REST API for the loan application lifecycle: create, submit, move to review, and read.
  *
- * <p>Multi-tenancy follows Fineract's own convention — every endpoint reads {@code
- * X-Fineract-Platform-TenantId} and defaults to {@code "default"} if the header is absent, which is
- * convenient for local demos with a single tenant.
+ * <p>Tenant scoping comes from the authenticated staff identity. A Basic-authenticated Fineract
+ * operator is bound to the configured Fineract tenant.
  */
 @Tag(name = "Loan Applications", description = "Create, submit, and review loan applications")
 @RestController
@@ -57,20 +60,19 @@ import org.springframework.web.bind.annotation.RestController;
 @PreAuthorize("hasRole('STAFF')")
 public class LoanApplicationController {
 
-  private static final String TENANT_HEADER = "X-Fineract-Platform-TenantId";
-  private static final String DEFAULT_TENANT = "default";
-
   private final LoanApplicationService loanApplicationService;
   private final CreditScoringService creditScoringService;
   private final org.apache.fineract.los.service.ApprovalWorkflowService approvalWorkflowService;
+  private final FineractClientProperties fineractProperties;
 
   @Operation(summary = "Create a new loan application in DRAFT status")
   @PostMapping
   public ResponseEntity<LoanApplicationResponse> create(
-      @RequestHeader(value = TENANT_HEADER, defaultValue = DEFAULT_TENANT) final String tenantId,
+      @AuthenticationPrincipal final Object principal,
       @Valid @RequestBody final CreateLoanApplicationRequest request) {
 
-    final LoanApplication application = loanApplicationService.createApplication(request, tenantId);
+    final LoanApplication application =
+        loanApplicationService.createApplication(request, trustedTenant(principal));
     return ResponseEntity.status(HttpStatus.CREATED)
         .body(LoanApplicationResponse.from(application));
   }
@@ -78,9 +80,14 @@ public class LoanApplicationController {
   @Operation(summary = "Retrieve all loan applications for the tenant")
   @GetMapping
   public List<LoanApplicationResponse> getAll(
-      @RequestHeader(value = TENANT_HEADER, defaultValue = DEFAULT_TENANT) final String tenantId) {
+      @AuthenticationPrincipal final Object principal,
+      @RequestParam(defaultValue = "0") final int page,
+      @RequestParam(defaultValue = "50") final int size,
+      @RequestParam(required = false) final LoanApplicationStatus status) {
 
-    return loanApplicationService.getAllApplications(tenantId).stream()
+    return loanApplicationService
+        .getAllApplications(trustedTenant(principal), page, size, status)
+        .stream()
         .map(
             app -> {
               try {
@@ -98,29 +105,30 @@ public class LoanApplicationController {
   @Operation(summary = "Retrieve a loan application by its reference")
   @GetMapping("/{applicationRef}")
   public LoanApplicationResponse getByRef(
-      @RequestHeader(value = TENANT_HEADER, defaultValue = DEFAULT_TENANT) final String tenantId,
+      @AuthenticationPrincipal final Object principal,
       @PathVariable @ValidApplicationRef final String applicationRef) {
 
     return LoanApplicationResponse.from(
-        loanApplicationService.getApplicationOrThrow(applicationRef, tenantId));
+        loanApplicationService.getApplicationOrThrow(applicationRef, trustedTenant(principal)));
   }
 
   @Operation(summary = "Retrieve detailed loan application for staff view")
   @GetMapping("/{applicationRef}/staff-detail")
   public StaffApplicationDetailResponse getStaffDetail(
-      @RequestHeader(value = TENANT_HEADER, defaultValue = DEFAULT_TENANT) final String tenantId,
+      @AuthenticationPrincipal final Object principal,
       @PathVariable @ValidApplicationRef final String applicationRef) {
 
-    return loanApplicationService.getStaffDetail(applicationRef, tenantId);
+    return loanApplicationService.getStaffDetail(applicationRef, trustedTenant(principal));
   }
 
   @Operation(summary = "Submit a DRAFT application: DRAFT -> SUBMITTED")
   @PostMapping("/{applicationRef}/submit")
   public LoanApplicationResponse submit(
-      @RequestHeader(value = TENANT_HEADER, defaultValue = DEFAULT_TENANT) final String tenantId,
+      @AuthenticationPrincipal final Object principal,
       @PathVariable @ValidApplicationRef final String applicationRef) {
 
-    return LoanApplicationResponse.from(loanApplicationService.submit(applicationRef, tenantId));
+    return LoanApplicationResponse.from(
+        loanApplicationService.submit(applicationRef, trustedTenant(principal)));
   }
 
   @Operation(
@@ -130,21 +138,21 @@ public class LoanApplicationController {
   @PostMapping("/{applicationRef}/start-review")
   @PreAuthorize("hasRole('STAFF')")
   public LoanApplicationResponse startReview(
-      @RequestHeader(value = TENANT_HEADER, defaultValue = DEFAULT_TENANT) final String tenantId,
+      @AuthenticationPrincipal final Object principal,
       @PathVariable @ValidApplicationRef final String applicationRef) {
 
     return LoanApplicationResponse.from(
-        loanApplicationService.moveToUnderReview(applicationRef, tenantId));
+        loanApplicationService.moveToUnderReview(applicationRef, trustedTenant(principal)));
   }
 
   @Operation(summary = "Retrieve the computed credit score for an application")
   @GetMapping("/{applicationRef}/credit-score")
   public CreditScoreResponse getCreditScore(
-      @RequestHeader(value = TENANT_HEADER, defaultValue = DEFAULT_TENANT) final String tenantId,
+      @AuthenticationPrincipal final Object principal,
       @PathVariable @ValidApplicationRef final String applicationRef) {
 
     final LoanApplication application =
-        loanApplicationService.getApplicationOrThrow(applicationRef, tenantId);
+        loanApplicationService.getApplicationOrThrow(applicationRef, trustedTenant(principal));
 
     return creditScoringService
         .findExistingScore(application)
@@ -155,5 +163,16 @@ public class LoanApplicationController {
                     "No credit score computed yet for application ["
                         + applicationRef
                         + "] — call /start-review first."));
+  }
+
+  private String trustedTenant(final Object principal) {
+    if (principal instanceof StaffPrincipal staffPrincipal) {
+      return staffPrincipal.getTenantId();
+    }
+    if (principal instanceof String) {
+      return fineractProperties.getTenantId();
+    }
+    throw new org.springframework.security.access.AccessDeniedException(
+        "Authenticated tenant identity is unavailable");
   }
 }

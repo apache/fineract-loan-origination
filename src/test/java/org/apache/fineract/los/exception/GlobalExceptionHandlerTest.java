@@ -112,11 +112,56 @@ class GlobalExceptionHandlerTest {
     assertThat(response.getBody().getStatus()).isEqualTo(502);
     assertThat(response.getBody().getError()).isEqualTo("Bad Gateway");
     assertThat(response.getBody().getMessage())
-        .contains("POST /loans/{id}?command=approve", "LOS-1", "Fineract rejected approval");
+        .isEqualTo("Fineract integration failed. Contact an operator with the request ID.")
+        .doesNotContain("LOS-1", "Fineract rejected approval");
     assertThat(response.getBody().getDetails()).isEmpty();
     assertThat(response.getBody().getTimestamp()).isNotNull();
     assertThat(LosErrorConstants.ERR_FINERACT_INTEGRATION)
         .isEqualTo("los.error.fineract.integration-failure");
+  }
+
+  @Test
+  @DisplayName("Fineract timeouts retain a safe 504 classification")
+  void fineractTimeoutUsesGatewayTimeoutWithoutExposingDetails() {
+    final FineractIntegrationException ex =
+        new FineractIntegrationException(
+            FineractIntegrationException.Operation.DISBURSE_LOAN,
+            null,
+            FineractErrorClassification.TIMEOUT,
+            "SAFE_CODE",
+            "corr-safe",
+            FineractRetrySafety.RECONCILE_BEFORE_RETRY,
+            new IllegalStateException("raw upstream response"));
+
+    final ResponseEntity<ErrorResponse> response = handler.handleFineractIntegration(ex);
+
+    assertThat(response.getStatusCode()).isEqualTo(HttpStatus.GATEWAY_TIMEOUT);
+    assertThat(response.getBody().getMessage())
+        .doesNotContain("raw upstream response", "SAFE_CODE", "corr-safe");
+  }
+
+  @Test
+  @DisplayName("structured domain failures use a safe public response")
+  void fineractDomainErrorDoesNotExposeStructuredOrDeveloperDetails() {
+    final FineractIntegrationException ex =
+        new FineractIntegrationException(
+            FineractIntegrationException.Operation.DISBURSE_LOAN,
+            403,
+            FineractErrorClassification.DOMAIN_RULE,
+            "error.msg.loan.disbursement.date.mismatch",
+            "corr-private",
+            FineractRetrySafety.RECONCILE_BEFORE_RETRY,
+            new IllegalStateException("password=secret; raw developer diagnostics"));
+
+    final ResponseEntity<ErrorResponse> response = handler.handleFineractIntegration(ex);
+
+    assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
+    assertThat(response.getBody()).isNotNull();
+    assertThat(response.getBody().getStatus()).isEqualTo(422);
+    assertThat(response.getBody().getMessage())
+        .isEqualTo("Fineract integration failed. Contact an operator with the request ID.")
+        .doesNotContain("error.msg", "corr-private", "secret", "developer diagnostics");
+    assertThat(response.getBody().getDetails()).isEmpty();
   }
 
   @Test

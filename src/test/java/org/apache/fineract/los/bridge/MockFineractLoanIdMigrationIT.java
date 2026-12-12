@@ -21,11 +21,7 @@ package org.apache.fineract.los.bridge;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.math.BigDecimal;
 import javax.sql.DataSource;
-import org.apache.fineract.los.domain.LoanApplication;
-import org.apache.fineract.los.domain.enums.LoanApplicationStatus;
-import org.apache.fineract.los.repository.LoanApplicationRepository;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,7 +37,12 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @SpringBootTest
 @Testcontainers
 @ActiveProfiles("test")
-@TestPropertySource(properties = {"los.deployment.environment=test", "spring.flyway.target=9"})
+@TestPropertySource(
+    properties = {
+      "los.deployment.environment=test",
+      "spring.flyway.target=9",
+      "spring.jpa.hibernate.ddl-auto=none"
+    })
 class MockFineractLoanIdMigrationIT {
 
   private static final long EXISTING_FINERACT_LOAN_ID = 123456L;
@@ -57,11 +58,19 @@ class MockFineractLoanIdMigrationIT {
 
   @Autowired private JdbcTemplate jdbcTemplate;
 
-  @Autowired private LoanApplicationRepository loanApplicationRepository;
-
   @Test
   void v10StartsSequenceAfterExistingFineractLoanIds() {
-    loanApplicationRepository.saveAndFlush(application());
+    jdbcTemplate.update(
+        "INSERT INTO loan_application "
+            + "(application_ref, status, requested_amount, currency, tenant_id, fineract_loan_id, "
+            + "fineract_integration_status) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "existing-loan-before-v10",
+        "DISBURSED",
+        100.00,
+        "USD",
+        "tenant-a",
+        EXISTING_FINERACT_LOAN_ID,
+        "LOAN_DISBURSED");
 
     Flyway.configure()
         .dataSource(dataSource)
@@ -74,16 +83,5 @@ class MockFineractLoanIdMigrationIT {
     assertThat(
             jdbcTemplate.queryForObject("SELECT nextval('mock_fineract_loan_id_seq')", Long.class))
         .isEqualTo(EXISTING_FINERACT_LOAN_ID + 1);
-  }
-
-  private static LoanApplication application() {
-    final LoanApplication application = new LoanApplication();
-    application.setApplicationRef("existing-loan-before-v10");
-    application.setStatus(LoanApplicationStatus.DISBURSED);
-    application.setRequestedAmount(new BigDecimal("100.00"));
-    application.setCurrency("USD");
-    application.setTenantId("tenant-a");
-    application.setFineractLoanId(EXISTING_FINERACT_LOAN_ID);
-    return application;
   }
 }

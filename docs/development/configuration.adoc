@@ -25,7 +25,7 @@ toc::[]
 
 == Overview
 
-All backend configuration lives in `src/main/resources/application.yml`. There is a single configuration file — environment-specific values are provided via environment variables with defaults for local development.
+Backend configuration is in `src/main/resources/application*.yml`. The shared `application.yml` contains no usable database, JWT, or Fineract credential fallbacks. Activate `dev` for local defaults; the test profile supplies test-only values. The `prod`, `production`, and `staging` profiles require explicit database, JWT, Fineract URL, tenant, and service credential environment variables. Starting without a safe development/test profile or an explicit production-like profile fails closed.
 
 The frontend API base URL is set in `frontend/src/environments/`.
 
@@ -35,22 +35,27 @@ The frontend API base URL is set in `frontend/src/environments/`.
 ----
 spring:
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5432/los_db}
-    username: postgres
-    password: ${DB_PASSWORD:sujan2003}
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
 ----
+
+The shared configuration requires these values. The `dev` profile contains local-only defaults;
+production-like profiles do not. Set `DB_URL`, `DB_USERNAME`, and `DB_PASSWORD` through
+deployment secret/configuration management. The provided Compose database maps host port 5433,
+so local development must override `DB_URL` to use that port.
 
 When using the provided Docker Compose setup, the database is on port **5433** and the container maps it to the internal port 5432. Override `DB_URL` if your PostgreSQL is on a different host or port.
 
 Database schema is managed by **Flyway**. Migrations run automatically on startup from `src/main/resources/db/migration/`; Hibernate validates the resulting schema and does not create or update it.
 
-An empty database runs migrations V1 through V10. The staff credentials migration is V8.1 so both V8 changes have distinct Flyway versions; its SQL contents are unchanged.
+An empty PostgreSQL 15 database runs migrations V1 through V18. V11 adds tenant-scoped durable Fineract disbursement operations and append-only attempt events; V12 stores the validated terms snapshot and request hashes; V13 persists the disbursement transaction external ID; V14 enforces global uniqueness for that ID; V15 persists structured upstream error codes; V16 adds nullable expected, approval, and verified actual dates without backfilling historical values; V17 adds a shared sequence for concurrent application-reference allocation; V18 records submission timestamps without deriving them from application creation time. The repository and migration integration tests use Testcontainers and require Docker.
 
 === Existing databases
 
 Earlier application versions used Hibernate `ddl-auto: create` or `update`, while the Spring Boot 4 Flyway integration module was absent. The documented application startup therefore created or updated tables through Hibernate without recording Flyway history. Adoption of such a database is explicit: back up the database, stop the application, and confirm that `public.flyway_schema_history` does not exist. Check that the existing schema contains the V1–V9 application tables and columns expected by the current entities, including `loan_application.fineract_loan_id`, and check for duplicate non-null `(tenant_id, fineract_loan_id)` values. Resolve any duplicates against Fineract; migration V10 intentionally refuses to rewrite loan references.
 
-For a verified existing schema without Flyway history, set `SPRING_FLYWAY_BASELINE_ON_MIGRATE=true` for one startup. Flyway records baseline version 9, then runs V10 to create and initialize the mock sequence and add the tenant-scoped unique constraint. Baseline adoption does not replay V1–V9 SQL: SQL-only indexes from those migrations are not added, and V8.1's default staff rows are not inserted. This preserves the existing Hibernate-created database's prior behavior; provision any required staff accounts through the normal administrative process. After successful startup, remove the override; the baseline is recorded in the database. Do not use this override on an empty database or a database whose schema has not been checked.
+For a verified existing schema without Flyway history, set `SPRING_FLYWAY_BASELINE_ON_MIGRATE=true` for one startup. Flyway records baseline version 9, then runs V10 through V18. Baseline adoption does not replay V1–V9 SQL: SQL-only indexes from those migrations are not added, and V8.1's default staff rows are not inserted. This preserves the existing Hibernate-created database's prior behavior; provision any required staff accounts through the normal administrative process. After successful startup, remove the override; the baseline is recorded in the database. Do not use this override on an empty database or a database whose schema has not been checked.
 
 If `flyway_schema_history` already exists, do not use the baseline override. Inspect its recorded versions before upgrading. In particular, a recorded V8 entry for `create staff credentials` may fail validation after the file is renumbered to V8.1, while a V8 entry for `add fineract client id` remains the current V8 migration. Such histories require an individually reviewed reconciliation plan; do not run `repair` or alter recorded history blindly.
 
@@ -62,11 +67,12 @@ If `flyway_schema_history` already exists, do not use the baseline override. Ins
 ----
 los:
   jwt:
-    secret: ${JWT_SECRET:los-dev-secret-min-32-chars-change-in-prod!!}
+    secret: ${JWT_SECRET}
     expiry-minutes: ${JWT_EXPIRY_MINUTES:15}
 ----
 
-`JWT_SECRET` must be at least 32 characters. The default value is only suitable for local development. Set a strong secret for any shared or deployed environment:
+`JWT_SECRET` must be at least 32 characters. A development-only fallback exists in
+`application-dev.yml`; production-like profiles require the secret explicitly:
 
 [source,bash]
 ----
@@ -82,16 +88,29 @@ See link:../security/authentication.adoc[Authentication] for how the JWT is used
 ----
 los:
   deployment:
-    environment: ${LOS_DEPLOYMENT_ENVIRONMENT:production}
+    environment: production
   fineract:
-    base-url: ${FINERACT_BASE_URL:https://localhost:8443}
-    tenant-id: ${FINERACT_TENANT_ID:default}
-    username: ${FINERACT_USERNAME:mifos}
-    password: ${FINERACT_PASSWORD:password}
-    mock-enabled: false
+    base-url: ${FINERACT_BASE_URL}
+    tenant-id: ${FINERACT_TENANT_ID}
+    tenant-header-name: ${FINERACT_TENANT_HEADER_NAME}
+    username: ${FINERACT_USERNAME}
+    password: ${FINERACT_PASSWORD}
+    mock-enabled: ${FINERACT_MOCK_ENABLED:false}
 ----
 
-The REST adapter is used by default. `FINERACT_MOCK_ENABLED` accepts only the literal values `true` or `false`, case-insensitively; aliases such as `yes` and `no`, empty values, and other strings fail startup. Mock activation requires both the `dev` or `test` Spring profile and the matching deployment identity (`development` or `test`). For example, local development requires `SPRING_PROFILES_ACTIVE=dev`, `LOS_DEPLOYMENT_ENVIRONMENT=development`, and `FINERACT_MOCK_ENABLED=true`. The deployment identity defaults to `production`; production startup fails if the mock is enabled regardless of active profiles. Mock disbursement generates a fake loan ID and performs no operation against Fineract.
+The REST adapter is selected when `FINERACT_MOCK_ENABLED` is false. Only `application-dev.yml`
+contains local Fineract defaults such as `https://localhost:8443`, tenant `default`, and the
+development `mifos` / `password` credentials. These defaults are for a developer's local Fineract
+instance only; never use them against a shared or production tenant. `FINERACT_USERNAME` and
+`FINERACT_PASSWORD` configure the LOS adapter's Fineract API service identity. Interactive staff
+login submits that staff member's own Fineract username/password to Fineract for validation. The
+real integration test uses the configured service identity and does not provision Fineract staff,
+roles, clients, or products. Production-like profiles
+require explicit database, JWT, Fineract URL, tenant, and service credentials. Startup rejects
+missing values, weak JWT secrets, local/non-HTTPS Fineract URLs, and mock use outside dev/test.
+`FINERACT_MOCK_ENABLED` accepts only the literal values `true` or `false`, case-insensitively.
+Mock activation requires the `dev` or `test` Spring profile and matching deployment identity
+(`development` or `test`). Mock disbursement simulates a loan and does not call Fineract.
 
 See link:../architecture/integration.adoc[Integration Architecture] for how these values are used.
 
@@ -150,15 +169,15 @@ Change this if port 8082 is in use on your machine.
 
 | `DB_URL`
 | PostgreSQL JDBC URL
-| `jdbc:postgresql://localhost:5432/los_db`
+| Required except in `dev` profile
 
-| `DB_PASSWORD`
-| Database password
-| `sujan2003`
+| `DB_USERNAME`, `DB_PASSWORD`
+| Database credentials (required in prod/production/staging)
+| Required except in `dev` profile
 
 | `JWT_SECRET`
 | JWT signing key (min 32 chars)
-| dev default (unsafe for shared use)
+| Development-only fallback; required in production-like profiles
 
 | `JWT_EXPIRY_MINUTES`
 | Token lifetime in minutes
@@ -166,19 +185,23 @@ Change this if port 8082 is in use on your machine.
 
 | `FINERACT_BASE_URL`
 | Fineract API base URL
-| `https://localhost:8443`
+| Local-only fallback in `dev`; required in production-like profiles
 
 | `FINERACT_TENANT_ID`
 | Fineract tenant identifier
-| `default`
+| Local-only fallback in `dev`; required in production-like profiles
+
+| `FINERACT_TENANT_HEADER_NAME`
+| Fineract tenant header name
+| `Fineract-Platform-TenantId` (dev fallback)
 
 | `FINERACT_USERNAME`
 | Fineract API username
-| `mifos`
+| Local-only fallback in `dev`; required in production-like profiles
 
 | `FINERACT_PASSWORD`
-| Fineract API password
-| `password`
+| Fineract API password (required in prod/production/staging)
+| Local-only fallback in `dev`; required in production-like profiles
 |===
 
-Never commit real secrets to source control. Use environment variables or a secrets manager for any value that is not a safe local default.
+The application does not configure a built-in Spring Security administrator account. Never commit real secrets to source control. Use environment variables or a secrets manager for any value that is not a safe local default.

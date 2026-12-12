@@ -23,102 +23,67 @@ under the License.
 
 toc::[]
 
-== Overview
+== Backend checks
 
-The backend test suite uses JUnit 5, Mockito, and AssertJ for unit tests, Testcontainers for integration tests, and Cucumber for BDD scenario tests.
-
-Docker must be running for integration tests (Testcontainers spins up a PostgreSQL container automatically).
-
-== Running Tests
+Run commands from the repository root with Java 21 and the Maven wrapper. Unit tests do not need a
+Fineract server. Integration tests start disposable PostgreSQL containers through Testcontainers,
+so Docker must be running.
 
 [source,bash]
 ----
-# Run all tests
-./mvnw clean verify
-
-# Run unit tests only
+# Unit tests
 ./mvnw test
 
-# Run a specific test class
-./mvnw test -Dtest=LoanApplicationServiceTest
+# One unit test class
+./mvnw -Dtest=LoanApplicationServiceTest test
 
-# Run a specific test method
-./mvnw test -Dtest=LoanApplicationServiceTest#shouldCreateDraftApplication
+# Full unit, PostgreSQL integration, fast Cucumber, license, and formatting verification
+./mvnw verify
 
-# Generate coverage report (output: target/site/jacoco/index.html)
-./mvnw clean verify jacoco:report
+# License header check separately
+./mvnw apache-rat:check
 ----
 
-== Test Structure
+On Windows PowerShell, quote Maven system properties that contain a dot after `-D`:
 
-[source]
+[source,powershell]
 ----
-src/test/java/org/apache/fineract/los/
-├── controller/       Controller tests
-├── service/          Service unit tests
-├── repository/       Repository integration tests
-├── security/         Authentication and authorization tests
-├── workflow/         State machine and approval workflow tests
-└── bdd/
-    ├── steps/        Cucumber step definitions
-    └── CucumberTest.java
-
-src/test/resources/
-└── features/         Cucumber feature files (.feature)
+.\mvnw.cmd "-Dtest=LoanApplicationServiceTest" test
+.\mvnw.cmd verify
 ----
 
-== Unit Tests
+`verify` runs the fast Cucumber suite with the mock Fineract adapter. It uses no live Fineract
+credentials or financial records. The PostgreSQL tests use disposable Testcontainers databases and
+run Flyway migrations from an empty schema.
 
-Unit tests cover individual services and components in isolation. Dependencies are mocked with Mockito. Place unit tests in the package that matches the class under test.
+== Test layout
 
-Naming convention: `<ClassName>Test.java`
+* Unit tests end in `Test.java` under `src/test/java/org/apache/fineract/los/`.
+* PostgreSQL/Spring integration tests end in `IT.java` and use Testcontainers.
+* Fast Cucumber features are in `src/test/resources/features/`; glue is under
+  `org.apache.fineract.los.cucumber`. `CucumberIT` excludes the `@real-fineract` tag.
+* The opt-in real-Fineract feature is in `src/test/resources/features/real-fineract/` and runs as
+  `RealFineractCucumberIT` only with the `real-fineract-cucumber` Maven profile. It can create and
+  disburse a permanent loan in the target Fineract tenant. Do not run it against production or a
+  shared tenant. See link:real-fineract-cucumber.adoc[Real Fineract Cucumber Suite] for the full
+  fixture, authorization, and environment requirements.
 
-== Integration Tests
+== Frontend checks
 
-Integration tests use `@SpringBootTest` and Testcontainers. A base class `AbstractIntegrationTest` provides a shared PostgreSQL container and MockMvc setup — extend it for all integration tests.
-
-The PostgreSQL image version used is `postgres:15` (matches Docker Compose).
-
-== BDD Tests (Cucumber)
-
-Feature files in `src/test/resources/features/` describe scenarios in plain language. Step definitions in `bdd/steps/` implement each step against the real application stack.
-
-Run a specific feature file:
+The Angular frontend uses Vitest. Run these commands from `frontend/`:
 
 [source,bash]
 ----
-./mvnw verify -Dcucumber.features=src/test/resources/features/loan-application.feature
-----
-
-Run scenarios tagged `@smoke`:
-
-[source,bash]
-----
-./mvnw verify -Dcucumber.filter.tags="@smoke"
-----
-
-== Frontend Tests
-
-[source,bash]
-----
-cd frontend
-
-# Lint check
+npm ci
+npm test
 npm run lint
-
-# Format check
 npm run format:check
 ----
 
-Unit tests with Jasmine and Karma are in progress. E2E tests with Playwright are planned.
+`npm start` runs the local frontend development server. It does not start the backend or Fineract.
 
-== Testcontainers
+== Troubleshooting
 
-Testcontainers requires Docker to be running. If tests fail with a container startup error, verify Docker is available:
-
-[source,bash]
-----
-docker ps
-----
-
-Use `@Container static` fields in test classes to share a single container across all tests in the class rather than starting a new container per test.
+If Testcontainers cannot start, check that Docker is running and that `docker ps` succeeds. A
+failing container startup means the integration tests did not complete; do not report them as
+passing.

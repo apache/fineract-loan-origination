@@ -22,6 +22,8 @@ package org.apache.fineract.los.repository;
 import java.util.Optional;
 import org.apache.fineract.los.domain.ApplicantProfile;
 import org.apache.fineract.los.domain.LoanApplication;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
@@ -54,6 +56,9 @@ public interface ApplicantProfileRepository extends JpaRepository<ApplicantProfi
    */
   java.util.List<ApplicantProfile> findAllByFineractClientIdAndTenantId(
       Long fineractClientId, String tenantId);
+
+  Page<ApplicantProfile> findAllByFineractClientIdAndTenantId(
+      Long fineractClientId, String tenantId, Pageable pageable);
 
   Optional<ApplicantProfile> findByApplication(LoanApplication application);
 

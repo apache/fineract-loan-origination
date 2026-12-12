@@ -20,7 +20,6 @@
 package org.apache.fineract.los.service;
 
 import java.math.BigDecimal;
-import java.time.Year;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -30,11 +29,13 @@ import org.apache.fineract.los.domain.enums.LoanApplicationStatus;
 import org.apache.fineract.los.dto.request.CreateLoanApplicationRequest;
 import org.apache.fineract.los.exception.ApplicantProfileNotFoundException;
 import org.apache.fineract.los.exception.ApplicationNotFoundException;
-import org.apache.fineract.los.exception.LosErrorConstants;
 import org.apache.fineract.los.repository.ApplicantProfileRepository;
 import org.apache.fineract.los.repository.LoanApplicationRepository;
 import org.apache.fineract.los.statemachine.LoanOriginationStateMachine;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -56,7 +57,6 @@ import org.springframework.util.StringUtils;
 @RequiredArgsConstructor
 public class LoanApplicationService {
 
-  private static final int MAX_REFERENCE_GENERATION_ATTEMPTS = 20;
   private static final String REFERENCE_TEMPLATE = "LOS-%d-%05d";
 
   private final LoanApplicationRepository loanApplicationRepository;
@@ -65,6 +65,7 @@ public class LoanApplicationService {
   private final CreditScoringService creditScoringService;
   private final org.apache.fineract.los.repository.ApprovalStageRepository approvalStageRepository;
   private final org.apache.fineract.los.workflow.ApprovalWorkflowProperties workflowProperties;
+  private final JdbcTemplate jdbcTemplate;
 
   /**
    * Creates a new loan application together with its linked applicant profile, in DRAFT status.
@@ -92,6 +93,10 @@ public class LoanApplicationService {
         StringUtils.hasText(request.getCurrency()) ? request.getCurrency() : "USD");
     application.setLoanPurpose(request.getLoanPurpose());
     application.setTenorMonths(request.getTenorMonths());
+    if (request.getExpectedDisbursementDate() == null) {
+      throw new IllegalArgumentException("expectedDisbursementDate is required");
+    }
+    application.setExpectedDisbursementDate(request.getExpectedDisbursementDate());
     application.setFineractLoanProductId(request.getFineractLoanProductId());
     application.setApplicationRef(generateApplicationRef(tenantId));
 
@@ -114,10 +119,9 @@ public class LoanApplicationService {
     applicantProfileRepository.save(profile);
 
     log.info(
-        "Loan application created: applicationRef={} tenantId={} requestedAmount={}",
+        "Loan application created: applicationRef={} tenantId={}",
         saved.getApplicationRef(),
-        tenantId,
-        saved.getRequestedAmount());
+        tenantId);
 
     return saved;
   }
@@ -138,6 +142,7 @@ public class LoanApplicationService {
   public LoanApplication submit(final String applicationRef, final String tenantId) {
     final LoanApplication application = getApplicationOrThrow(applicationRef, tenantId);
     stateMachine.transition(application, LoanApplicationStatus.SUBMITTED);
+    application.setSubmittedAt(java.time.LocalDateTime.now());
     return loanApplicationRepository.save(application);
   }
 
@@ -151,8 +156,21 @@ public class LoanApplicationService {
    */
   @Transactional(readOnly = true)
   public List<LoanApplication> getAllApplications(final String tenantId) {
+    return getAllApplications(tenantId, 0, 50, null);
+  }
 
-    return loanApplicationRepository.findAllByTenantId(tenantId, Pageable.unpaged()).getContent();
+  @Transactional(readOnly = true)
+  public List<LoanApplication> getAllApplications(
+      final String tenantId, final int page, final int size, final LoanApplicationStatus status) {
+    if (page < 0 || size < 1 || size > 200) {
+      throw new IllegalArgumentException(
+          "Pagination must use page >= 0 and size between 1 and 200");
+    }
+    final var pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
+    return (status == null
+            ? loanApplicationRepository.findAllByTenantId(tenantId, pageable)
+            : loanApplicationRepository.findAllByTenantIdAndStatus(tenantId, status, pageable))
+        .getContent();
   }
 
   /**
@@ -238,15 +256,10 @@ public class LoanApplicationService {
         .currency(app.getCurrency())
         .loanPurpose(app.getLoanPurpose())
         .tenorMonths(app.getTenorMonths())
-        .submittedAt(app.getCreatedAt())
+        .submittedAt(app.getSubmittedAt())
         .updatedAt(app.getUpdatedAt())
         .applicantName(profile.getFullName())
-        .nationalId(profile.getNationalId())
         .fineractClientId(profile.getFineractClientId())
-        .monthlyIncome(profile.getMonthlyIncome())
-        .employmentStatus(profile.getEmploymentStatus())
-        .employmentDurationMonths(profile.getEmploymentDurationMonths())
-        .existingLoanObligations(profile.getExistingLoanObligations())
         .creditScore(creditScoreSummary)
         .approvalStages(stages)
         .currentApprovalStage(resolveCurrentStageForDetail(app))
@@ -255,10 +268,10 @@ public class LoanApplicationService {
             app.getFineractIntegrationStatus() != null
                 ? app.getFineractIntegrationStatus().name()
                 : null)
-        .disbursedAt(
-            app.getStatus() == org.apache.fineract.los.domain.enums.LoanApplicationStatus.DISBURSED
-                ? app.getUpdatedAt()
-                : null)
+        .approvedOnDate(app.getApprovedOnDate())
+        .expectedDisbursementDate(app.getExpectedDisbursementDate())
+        .submittedOnDate(app.getSubmittedOnDate())
+        .actualDisbursementDate(app.getActualDisbursementDate())
         .build();
   }
 
@@ -269,6 +282,15 @@ public class LoanApplicationService {
         .stream()
         .map(ApplicantProfile::getApplication)
         .toList();
+  }
+
+  @Transactional(readOnly = true)
+  public List<LoanApplication> getApplicationsForFineractClient(
+      final Long fineractClientId, final String tenantId, final Pageable pageable) {
+    return applicantProfileRepository
+        .findAllByFineractClientIdAndTenantId(fineractClientId, tenantId, pageable)
+        .map(ApplicantProfile::getApplication)
+        .getContent();
   }
 
   public Long getFineractClientIdOrThrow(LoanApplication application) {
@@ -339,28 +361,19 @@ public class LoanApplicationService {
    * Generates a unique, human-readable application reference in the format LOS-{YEAR}-{SEQUENCE},
    * e.g. LOS-2026-00101.
    *
-   * <p>Seeds the sequence from the tenant's total application count and probes forward on collision
-   * — sufficient uniqueness guarantee for POC-scale concurrency without requiring a dedicated
-   * sequence table.
+   * <p>Allocates from a PostgreSQL sequence so concurrent requests cannot receive the same
+   * application reference.
    *
    * @param tenantId institution identifier
-   * @return a reference guaranteed unique for this tenant at generation time
+   * @return a reference allocated from the shared database sequence
    */
   private String generateApplicationRef(final String tenantId) {
-    final int year = Year.now().getValue();
-    final long seed = loanApplicationRepository.countByTenantId(tenantId) + 1;
-
-    for (int attempt = 0; attempt < MAX_REFERENCE_GENERATION_ATTEMPTS; attempt++) {
-      final String candidate = String.format(REFERENCE_TEMPLATE, year, seed + attempt);
-      if (!loanApplicationRepository.existsByApplicationRefAndTenantId(candidate, tenantId)) {
-        return candidate;
-      }
+    final int year = java.time.Year.now().getValue();
+    final Long sequence =
+        jdbcTemplate.queryForObject("SELECT nextval('loan_application_ref_seq')", Long.class);
+    if (sequence == null) {
+      throw new IllegalStateException("Application reference sequence returned no value.");
     }
-
-    throw new IllegalStateException(
-        String.format(
-            LosErrorConstants.MSG_REFERENCE_GENERATION_FAILED_TEMPLATE,
-            tenantId,
-            MAX_REFERENCE_GENERATION_ATTEMPTS));
+    return String.format(REFERENCE_TEMPLATE, year, sequence);
   }
 }

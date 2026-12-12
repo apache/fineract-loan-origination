@@ -15,15 +15,10 @@
 # language governing permissions and limitations under the License.
 
 spring:
-  security:
-    user:
-      name: admin
-      password: ${SPRING_SECURITY_USER_PASSWORD:somepassword}
-
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5432/los_db}
-    username: ${DB_USERNAME:postgres}
-    password: ${DB_PASSWORD:sujan2003}
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
 
     hikari:
       pool-name: LOS-HikariPool
@@ -62,7 +57,7 @@ management:
 
   endpoint:
     health:
-      show-details: always
+      show-details: never
 
 logging:
   level:
@@ -75,7 +70,7 @@ los:
     environment: ${LOS_DEPLOYMENT_ENVIRONMENT:production}
 
   jwt:
-    secret: ${JWT_SECRET:los-dev-secret-min-32-chars-change-in-prod!!}
+    secret: ${JWT_SECRET}
     expiry-minutes: ${JWT_EXPIRY_MINUTES:15}
 
   scoring:
@@ -105,21 +100,17 @@ los:
     final-stage: BRANCH_MANAGER
 
   fineract:
-    base-url: ${FINERACT_BASE_URL:https://localhost:8443}
-    tenant-id: ${FINERACT_TENANT_ID:default}
-    username: ${FINERACT_USERNAME:mifos}
-    password: ${FINERACT_PASSWORD:password}
+    base-url: ${FINERACT_BASE_URL}
+    tenant-id: ${FINERACT_TENANT_ID}
+    tenant-header-name: ${FINERACT_TENANT_HEADER_NAME}
+    username: ${FINERACT_USERNAME}
+    password: ${FINERACT_PASSWORD}
 
     # Mock adapter is opt-in and requires a non-production deployment identity and allowed profile.
     mock-enabled: ${FINERACT_MOCK_ENABLED:false}
 
     connect-timeout-ms: 5000
     read-timeout-ms: 10000
-
-    default-transaction-processing-strategy-code: "mifos-standard-strategy"
-    default-frequency-type: "2"
-    default-repayment-every: 1
-    default-interest-rate-per-period: "12"
 
     locale: en
     date-format: "dd MMMM yyyy"

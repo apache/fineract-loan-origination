@@ -33,15 +33,17 @@ toc::[]
 
 === Authentication Headers
 
-All authenticated endpoints require:
+JWT-authenticated endpoints use:
 
 [source]
 ----
 Authorization: Bearer <JWT>
-X-Fineract-Platform-TenantId: <tenantId>
 ----
 
-`X-Fineract-Platform-TenantId` defaults to `"default"` if omitted. The `tenantId` in the JWT and in the header must match.
+The `X-Fineract-Platform-TenantId` header is optional. If supplied, it must match the tenant in the
+verified identity; the server binds an omitted header to that identity. Staff routes also accept
+HTTP Basic Auth delegated to the configured Fineract tenant. Login routes do not treat a tenant
+header as proof of identity.
 
 See link:../security/authentication.adoc[Authentication] for how to obtain a token.
 
@@ -89,7 +91,9 @@ These endpoints are public — no JWT required.
 
 `POST /api/v1/auth/login`
 
-Validates credentials against the LOS `customer_credentials` table (BCrypt). Returns a JWT with `userType=CUSTOMER`.
+Validates credentials against the LOS `customer_credentials` table using the configured
+`PasswordEncoder` (Argon2 for new hashes; legacy BCrypt hashes are recognized). The request
+`tenantId` must match the account's stored tenant. Returns a JWT with customer identity claims.
 
 *Request:*
 [source,json]
@@ -105,11 +109,11 @@ Validates credentials against the LOS `customer_credentials` table (BCrypt). Ret
   "username": "...",
   "clientId": 123,
   "tenantId": "default",
-  "role": "ROLE_CUSTOMER",
-  "userType": "CUSTOMER",
   "expiresInMinutes": 15
 }
 ----
+
+The `role` and `userType` are JWT claims; they are not fields in this response body.
 
 *Errors:* `401` invalid credentials or tenant mismatch.
 
@@ -119,7 +123,10 @@ Validates credentials against the LOS `customer_credentials` table (BCrypt). Ret
 
 `POST /api/v1/auth/staff/login`
 
-Delegates credential validation to Fineract. Maps the returned Fineract role to an LOS workflow role. Returns a JWT with `userType=STAFF`. No staff passwords are stored in the LOS.
+Delegates credential validation to Fineract, using the configured Fineract tenant. The request
+tenant must equal that configured tenant. Maps a returned Fineract workflow role to a LOS role and
+returns a short-lived JWT. The `/api/v1/admin/staff` routes below manage LOS-local staff records;
+they do not create or update Fineract users or roles. Use Fineract administration for those.
 
 *Request:*
 [source,json]
@@ -141,7 +148,9 @@ Delegates credential validation to Fineract. Maps the returned Fineract role to 
 }
 ----
 
-*Errors:* `401` Fineract rejected credentials. `403` Fineract accepted but no LOS role mapping found for the user's Fineract role.
+*Errors:* `401` Fineract rejected credentials. `403` the request tenant does not match the
+configured tenant, the account is a Fineract client rather than staff, or no LOS workflow role is
+mapped.
 
 ---
 
@@ -177,6 +186,7 @@ Creates an application in `DRAFT` status. The `fineractClientId` is set from the
   "currency": "USD",
   "loanPurpose": "BUSINESS",
   "tenorMonths": 12,
+  "expectedDisbursementDate": "2026-12-20",
   "fineractLoanProductId": 1,
   "applicant": {
     "fullName": "...",
@@ -189,7 +199,7 @@ Creates an application in `DRAFT` status. The `fineractClientId` is set from the
 }
 ----
 
-*Required fields:* `requestedAmount` (positive), `tenorMonths` (min 1), `applicant.fullName` (non-blank). All `applicant` monetary and duration fields must be `>= 0`.
+*Required fields:* `requestedAmount` (positive), `tenorMonths` (min 1), `expectedDisbursementDate` (ISO date), `applicant.fullName` (non-blank). All `applicant` monetary and duration fields must be `>= 0`.
 
 *Response 201:* `LoanApplicationResponse` (see xref:_loan_application_response[common response]).
 
@@ -247,7 +257,7 @@ The following endpoints are under `/api/v1/loan-applications`. Most are accessib
 
 `GET /api/v1/loan-applications`
 
-Returns all applications for the tenant. No filtering or pagination currently.
+Returns applications for the authenticated tenant. Supports `page` (default `0`), `size` (default `50`, maximum `200`), and optional `status` filters.
 
 *Response 200:* Array of `LoanApplicationResponse`.
 
@@ -389,6 +399,8 @@ All require `ROLE_ADMIN`.
 `POST /api/v1/admin/customers`
 
 Creates login credentials for a customer, linking them to an existing Fineract `clientId`.
+This does not create the client in Fineract. The authenticated admin tenant header and request
+`tenantId` must match.
 
 *Request:*
 [source,json]
@@ -417,7 +429,9 @@ Creates login credentials for a customer, linking them to an existing Fineract `
 
 `POST /api/v1/admin/staff`
 
-Creates a staff account. `role` must be `ROLE_STAFF` or `ROLE_ADMIN`.
+Creates a LOS-local staff-management record. `role` must be `ROLE_STAFF` or `ROLE_ADMIN`; the
+body tenant must match the authenticated tenant. This endpoint does not provision a Fineract staff
+member or Fineract role and its local password is not used by the Fineract-backed staff login.
 
 *Request:*
 [source,json]
@@ -437,9 +451,12 @@ Creates a staff account. `role` must be `ROLE_STAFF` or `ROLE_ADMIN`.
 
 === List Staff Accounts
 
-`GET /api/v1/admin/staff?tenantId=default`
+`GET /api/v1/admin/staff?tenantId=default&page=0&size=50`
 
-*Response 200:* Array of `StaffResponse`.
+The `tenantId` must match the authenticated tenant. `page` defaults to 0; `size` defaults to 50
+and must be between 1 and 200.
+
+*Response 200:* Page content as an array of `StaffResponse`.
 
 ---
 
@@ -447,7 +464,8 @@ Creates a staff account. `role` must be `ROLE_STAFF` or `ROLE_ADMIN`.
 
 `PATCH /api/v1/admin/staff/{id}`
 
-Updates email, role, or password. All fields optional — only provided fields are updated.
+Updates a LOS-local record's email, role, or password hash. This does not change a Fineract user.
+All fields are optional — only provided fields are updated.
 
 *Request:*
 [source,json]
@@ -463,7 +481,8 @@ Updates email, role, or password. All fields optional — only provided fields a
 
 `POST /api/v1/admin/staff/{id}/deactivate`
 
-Prevents login. Preserves the account record. Returns `204 No Content`.
+Marks the LOS-local record inactive and preserves it. Fineract staff authentication remains
+managed in Fineract; this operation does not deactivate a Fineract user. Returns `204 No Content`.
 
 ---
 
@@ -509,6 +528,10 @@ Returned by most loan application endpoints.
 | `tenorMonths`
 | Integer
 | Loan duration in months
+
+| `expectedDisbursementDate`, `submittedOnDate`, `approvedOnDate`, `actualDisbursementDate`
+| Date
+| Expected date is provided at application creation; submitted date is recorded on submission; approval date is recorded on final approval; actual date is recorded only from verified Fineract transaction evidence. Historical values remain null when they cannot be established.
 
 | `fineractLoanId`
 | Long

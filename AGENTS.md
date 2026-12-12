@@ -108,7 +108,7 @@ Before handing back a change, run the checks for the side you touched:
 Local setup notes:
 
 - The Compose database listens on host port **5433** as `los_user` / `los_password`, while
-  `application.yml` defaults to port 5432. Point the app at it with the `DB_URL`, `DB_USERNAME`,
+  `application-dev.yml` defaults to port 5432. Point the app at it with the `DB_URL`, `DB_USERNAME`,
   and `DB_PASSWORD` environment variables. Do not edit the committed defaults to match your
   machine.
 - The `los-app` Compose service needs a `Dockerfile` that does not exist yet, so start `los-db`
@@ -215,29 +215,24 @@ through the [ASF security process](https://www.apache.org/security/), never in p
 PRs.
 
 - Never commit secrets, real credentials, tokens, or personal data. Configuration comes from
-  environment variables (`JWT_SECRET`, `DB_*`, `FINERACT_*`), and the defaults in
-  `application.yml` are for local development only.
-- Staff passwords are never stored: they are validated against Fineract at login. Customer
-  passwords are hashed through Spring's `DelegatingPasswordEncoder` (Argon2 by default).
+  environment variables (`JWT_SECRET`, `DB_*`, `FINERACT_*`). Local defaults are isolated in
+  `application-dev.yml`; test-only values are in `src/test/resources/application-test.yml`.
+- Staff login validates credentials against Fineract. Separately, the LOS-local staff-management
+  endpoints currently store password hashes that are not used by Fineract staff authentication;
+  do not describe those local records as Fineract identities. Customer passwords are hashed
+  through Spring's `DelegatingPasswordEncoder` (Argon2 by default).
 - Endpoints require authentication unless `SecurityConfig` explicitly permits them. Staff and
   admin operations use `@PreAuthorize`. A new endpoint needs a deliberate access rule and a test
   that an unauthorized caller is rejected.
 - Never log credentials, tokens, decrypted payloads, or applicant personal data. Test data must
   be synthetic.
 
-## Where the docs and the code disagree
+## Known documentation gaps
 
 These gaps were known when this file was written. Trust the code. Fix the doc in the same PR if
 your change touches the area.
 
-- The architecture docs name `FineractIntegrationPort`, `RealFineractAdapter`, and
-  `MockFineractAdapter`. The code uses `FineractLoanApiClient`, `RestFineractLoanApiClient`, and
-  `MockFineractLoanApiClient`.
-- `docs/development/testing.adoc` mentions `AbstractIntegrationTest`, a `bdd/` package, and
-  JaCoCo. None of these exist.
 - The backend runs on port 8082 (`application.yml`); CONTRIBUTING.md says 8080.
-- SECURITY.md says the LOS has no authentication of its own. The code has customer and staff
-  JWT authentication; see [docs/security/](docs/security/).
 - The code allows `REFERRED → SUBMITTED`, which ADR-002 does not list.
 - `application.yml` configures two approval stages. `ApprovalWorkflowProperties` and the Cucumber
   tests default to three (`LOAN_OFFICER`, `CREDIT_COMMITTEE`, `BRANCH_MANAGER`).
