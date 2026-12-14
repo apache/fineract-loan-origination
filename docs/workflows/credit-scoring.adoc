@@ -72,7 +72,7 @@ CreditScoringService
 
 | `RepaymentHistoryFactor`
 | 15%
-| `missedPaymentsCount` (defaults to 0 — no history integration yet)
+| `successfulRepaymentsCount`, `missedRepaymentsCount` (not populated yet, so every applicant scores the midpoint)
 
 | `LoanPurposeRiskFactor`
 | 10%
@@ -132,7 +132,7 @@ The per-factor breakdown is accessible via `GET /api/v1/loan-applications/{ref}/
 
 == Not Yet Implemented
 
-`RepaymentHistoryFactor` currently defaults `missedPaymentsCount` to 0 for all applicants because the LOS has no integration with external payment history or credit bureau data.
+`CreditScoringService` does not populate `successfulRepaymentsCount` or `missedRepaymentsCount` yet, because the LOS does not read the applicant's loan history from Fineract or a credit bureau. `RepaymentHistoryFactor` treats both as 0, so every applicant, including a returning Fineract client, gets the midpoint (8 of 15 points with the default weights) and the first-time borrower explanation.
 
 == Further Reading
 
