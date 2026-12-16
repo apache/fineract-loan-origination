@@ -69,7 +69,11 @@ class ReferralWorkflowTest {
 
     approvalWorkflowService =
         new ApprovalWorkflowService(
-            loanApplicationRepository, approvalStageRepository, stateMachine, workflowProperties);
+            loanApplicationRepository,
+            approvalStageRepository,
+            stateMachine,
+            workflowProperties,
+            java.time.Clock.systemUTC());
   }
 
   private LoanApplication createApplication() {

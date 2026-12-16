@@ -19,6 +19,7 @@
 
 package org.apache.fineract.los.service;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -74,6 +75,7 @@ public class ApprovalWorkflowService {
   private final ApprovalStageRepository approvalStageRepository;
   private final LoanOriginationStateMachine stateMachine;
   private final ApprovalWorkflowProperties workflowProperties;
+  private final Clock businessClock;
 
   /**
    * Records a single approval-stage decision and drives the application's lifecycle state via the
@@ -114,7 +116,7 @@ public class ApprovalWorkflowService {
     stage.setAssignedOfficer(assignedOfficer);
     stage.setDecision(request.getDecision());
     stage.setComments(request.getComments());
-    stage.setDecidedAt(LocalDateTime.now());
+    stage.setDecidedAt(LocalDateTime.now(businessClock));
 
     final ApprovalStage savedStage = approvalStageRepository.save(stage);
 
