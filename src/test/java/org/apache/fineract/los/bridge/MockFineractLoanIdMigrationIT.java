@@ -21,6 +21,7 @@ package org.apache.fineract.los.bridge;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.UUID;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
@@ -59,7 +60,7 @@ class MockFineractLoanIdMigrationIT {
   @Autowired private JdbcTemplate jdbcTemplate;
 
   @Test
-  void v10StartsSequenceAfterExistingFineractLoanIds() {
+  void upgradeFromV9PreservesExistingOperationRowsAndStartsLoanIdSequence() {
     jdbcTemplate.update(
         "INSERT INTO loan_application "
             + "(application_ref, status, requested_amount, currency, tenant_id, fineract_loan_id, "
@@ -72,6 +73,31 @@ class MockFineractLoanIdMigrationIT {
         EXISTING_FINERACT_LOAN_ID,
         "LOAN_DISBURSED");
 
+    final Long applicationId =
+        jdbcTemplate.queryForObject(
+            "SELECT id FROM loan_application WHERE application_ref = ?",
+            Long.class,
+            "existing-loan-before-v10");
+    final UUID operationId = UUID.randomUUID();
+    Flyway.configure()
+        .dataSource(dataSource)
+        .locations("classpath:db/migration")
+        .schemas("public")
+        .defaultSchema("public")
+        .target("12")
+        .load()
+        .migrate();
+    jdbcTemplate.update(
+        "INSERT INTO fineract_disbursement_operation "
+            + "(id, tenant_id, loan_application_id, application_ref, external_reference, "
+            + "operation_state, current_step, fencing_token, version) "
+            + "VALUES (?, ?, ?, ?, ?, 'READY', 'VALIDATE_PRODUCT', 0, 0)",
+        operationId,
+        "tenant-a",
+        applicationId,
+        "existing-loan-before-v10",
+        "LOS-" + operationId);
+
     Flyway.configure()
         .dataSource(dataSource)
         .locations("classpath:db/migration")
@@ -83,5 +109,12 @@ class MockFineractLoanIdMigrationIT {
     assertThat(
             jdbcTemplate.queryForObject("SELECT nextval('mock_fineract_loan_id_seq')", Long.class))
         .isEqualTo(EXISTING_FINERACT_LOAN_ID + 1);
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT disbursement_transaction_external_id "
+                    + "FROM fineract_disbursement_operation WHERE id = ?",
+                String.class,
+                operationId))
+        .isNull();
   }
 }

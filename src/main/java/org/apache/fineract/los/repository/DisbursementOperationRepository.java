@@ -267,6 +267,30 @@ public interface DisbursementOperationRepository {
       @Param("owner") UUID owner,
       @Param("leaseSeconds") int leaseSeconds);
 
+  /** Assigns a missing transaction identity only while a fenced pre-disbursement lease is live. */
+  @Modifying(clearAutomatically = true, flushAutomatically = true)
+  @Transactional
+  @Query(
+      value =
+          "UPDATE fineract_disbursement_operation "
+              + "SET disbursement_transaction_external_id = 'LOS-DISB-' || id::text, "
+              + "version = version + 1, updated_at = clock_timestamp() "
+              + "WHERE id = :id AND tenant_id = :tenantId "
+              + "AND disbursement_transaction_external_id IS NULL "
+              + "AND ((operation_state = 'RECOVERY_REQUIRED' AND lease_mode = 'RECONCILE_ONLY') "
+              + "OR (operation_state = 'IN_PROGRESS' AND lease_mode = 'EXECUTE_STEP')) "
+              + "AND lease_owner = :owner AND fencing_token = :fencingToken "
+              + "AND lease_until > clock_timestamp() "
+              + "AND current_step = :#{#expectedStep.name()} "
+              + "AND current_step IN ('VALIDATE_PRODUCT', 'CREATE_LOAN', 'APPROVE_LOAN')",
+      nativeQuery = true)
+  int assignLegacyTransactionExternalId(
+      @Param("id") UUID id,
+      @Param("tenantId") String tenantId,
+      @Param("owner") UUID owner,
+      @Param("fencingToken") long fencingToken,
+      @Param("expectedStep") DisbursementOperationStep expectedStep);
+
   /** Renews an execution lease only while the exact fenced owner still holds a live lease. */
   @Modifying(clearAutomatically = true, flushAutomatically = true)
   @Transactional

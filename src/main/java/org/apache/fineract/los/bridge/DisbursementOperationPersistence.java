@@ -104,6 +104,27 @@ public class DisbursementOperationPersistence {
   }
 
   @Transactional
+  public DisbursementOperation assignLegacyTransactionExternalId(
+      final DisbursementOperation operation, final UUID owner) {
+    if (operation.getDisbursementTransactionExternalId() != null) {
+      return operation;
+    }
+    final int updated =
+        operationRepository.assignLegacyTransactionExternalId(
+            operation.getId(),
+            operation.getTenantId(),
+            owner,
+            operation.getFencingToken(),
+            operation.getCurrentStep());
+    if (updated != 1) {
+      throw new StaleDisbursementLeaseException();
+    }
+    return operationRepository
+        .findByIdAndTenantId(operation.getId(), operation.getTenantId())
+        .orElseThrow(() -> new IllegalStateException("Disbursement operation disappeared"));
+  }
+
+  @Transactional
   public DisbursementOperationAttempt startAttempt(
       final DisbursementOperation operation,
       final UUID owner,
