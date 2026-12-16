@@ -33,6 +33,8 @@ import org.apache.fineract.los.security.CustomerPrincipal;
 import org.apache.fineract.los.service.CreditScoringService;
 import org.apache.fineract.los.service.LoanApplicationService;
 import org.apache.fineract.los.validation.ValidApplicationRef;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -40,8 +42,8 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -61,9 +63,6 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class CustomerLoanApplicationController {
 
-  private static final String TENANT_HEADER = "X-Fineract-Platform-TenantId";
-  private static final String DEFAULT_TENANT = "default";
-
   private final LoanApplicationService loanApplicationService;
   private final CreditScoringService creditScoringService;
   private final org.apache.fineract.los.repository.ApprovalStageRepository approvalStageRepository;
@@ -73,13 +72,12 @@ public class CustomerLoanApplicationController {
       summary = "Create a new loan application, using the authenticated customer's own client ID")
   @PostMapping
   public ResponseEntity<LoanApplicationResponse> create(
-      @RequestHeader(value = TENANT_HEADER, defaultValue = DEFAULT_TENANT) final String tenantId,
       @AuthenticationPrincipal final CustomerPrincipal principal,
       @Valid @RequestBody final CreateLoanApplicationRequest request) {
 
     final LoanApplication application =
         loanApplicationService.createApplicationForCustomer(
-            request, tenantId, principal.getClientId());
+            request, principal.getTenantId(), principal.getClientId());
 
     return ResponseEntity.status(HttpStatus.CREATED)
         .body(LoanApplicationResponse.from(application));
@@ -89,11 +87,20 @@ public class CustomerLoanApplicationController {
   @Operation(summary = "List the authenticated customer's own loan applications")
   @GetMapping
   public List<LoanApplicationResponse> myApplications(
-      @RequestHeader(value = TENANT_HEADER, defaultValue = DEFAULT_TENANT) final String tenantId,
+      @RequestParam(defaultValue = "0") final int page,
+      @RequestParam(defaultValue = "50") final int size,
       @AuthenticationPrincipal final CustomerPrincipal principal) {
 
+    if (page < 0 || size < 1 || size > 200) {
+      throw new org.springframework.web.server.ResponseStatusException(
+          HttpStatus.BAD_REQUEST, "Invalid pagination parameters");
+    }
+
     return loanApplicationService
-        .getApplicationsForFineractClient(principal.getClientId(), tenantId)
+        .getApplicationsForFineractClient(
+            principal.getClientId(),
+            principal.getTenantId(),
+            PageRequest.of(page, size, Sort.by("createdAt").descending()))
         .stream()
         .map(this::buildResponse)
         .toList();
@@ -103,12 +110,11 @@ public class CustomerLoanApplicationController {
   @Operation(summary = "Retrieve a single loan application by reference")
   @GetMapping("/{applicationRef}")
   public LoanApplicationResponse getByRef(
-      @RequestHeader(value = TENANT_HEADER, defaultValue = DEFAULT_TENANT) final String tenantId,
       @PathVariable @ValidApplicationRef final String applicationRef,
       @AuthenticationPrincipal final CustomerPrincipal principal) {
 
     final LoanApplication application =
-        loanApplicationService.getApplicationOrThrow(applicationRef, tenantId);
+        loanApplicationService.getApplicationOrThrow(applicationRef, principal.getTenantId());
 
     assertOwnedByCaller(application, principal);
 
@@ -119,27 +125,25 @@ public class CustomerLoanApplicationController {
   @Operation(summary = "Submit the caller's own DRAFT or REFERRED application")
   @PostMapping("/{applicationRef}/submit")
   public LoanApplicationResponse submit(
-      @RequestHeader(value = TENANT_HEADER, defaultValue = DEFAULT_TENANT) final String tenantId,
       @PathVariable @ValidApplicationRef final String applicationRef,
       @AuthenticationPrincipal final CustomerPrincipal principal) {
 
     final LoanApplication application =
-        loanApplicationService.getApplicationOrThrow(applicationRef, tenantId);
+        loanApplicationService.getApplicationOrThrow(applicationRef, principal.getTenantId());
 
     assertOwnedByCaller(application, principal);
 
-    return buildResponse(loanApplicationService.submit(applicationRef, tenantId));
+    return buildResponse(loanApplicationService.submit(applicationRef, principal.getTenantId()));
   }
 
   @Operation(summary = "Retrieve the credit score for a loan application")
   @GetMapping("/{applicationRef}/credit-score")
   public CreditScoreResponse creditScore(
-      @RequestHeader(value = TENANT_HEADER, defaultValue = DEFAULT_TENANT) final String tenantId,
       @PathVariable @ValidApplicationRef final String applicationRef,
       @AuthenticationPrincipal final CustomerPrincipal principal) {
 
     final LoanApplication application =
-        loanApplicationService.getApplicationOrThrow(applicationRef, tenantId);
+        loanApplicationService.getApplicationOrThrow(applicationRef, principal.getTenantId());
 
     assertOwnedByCaller(application, principal);
 

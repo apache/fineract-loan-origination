@@ -67,33 +67,36 @@ Out of Scope:
 | Disbursement before approval | Service validation |
 | Replay disbursement | Reject already disbursed applications |
 | Credit score tampering | Server-side scoring |
-| Cross-tenant access | Tenant-aware queries |
+| Cross-tenant access | Tenant identity is bound from signed customer/staff JWTs; mismatched headers are rejected; Basic-auth Fineract access uses the configured tenant; application queries are tenant-scoped |
 
 ### Authentication
 
-The current implementation intentionally does not introduce a separate authentication system.
-Authentication is expected to be provided by Apache Fineract Back Office.
+Customers authenticate against LOS credential records; new passwords use Argon2 through Spring
+Security's `DelegatingPasswordEncoder`, while legacy BCrypt hashes remain verifiable. Staff login
+delegates authentication to the configured Fineract tenant. The LOS issues short-lived signed JWTs
+for customer and mapped staff workflows. The staff filter chain also supports HTTP Basic delegated
+to Fineract; deployments must protect it with TLS and appropriate network controls.
 
 ### Authorization
 
-Future authorization may include:
-- Loan Officer
-- Branch Manager
-- Credit Committee
-- Administrator
+The application uses Spring Security method authorization and service-level checks for workflow
+roles and approval stages. Customer queries are scoped to the authenticated Fineract client and
+tenant. Staff/admin access is tenant-scoped. A Fineract `Super user` authenticated through Basic
+Auth maps to `ROLE_ADMIN`; Fineract user/role provisioning remains an operation in Fineract, not a
+LOS API operation.
 
 ### API Security
 
-Current:
-- Bean Validation
-- Global Exception Handling
-- Correlation IDs
-- Transactional Services
+Current controls include Bean Validation, centralized error handling, correlation IDs, rate limits,
+stateless JWT validation, tenant binding, method authorization, security headers, production
+configuration validation, and conservative disbursement reconciliation. The disbursement bridge
+does not provide exactly-once delivery; an uncertain financial POST is reconciled through reads and
+is not blindly repeated.
 
-Future:
-- OAuth2/JWT
-- Rate Limiting
-- API Gateway
+Limits requiring deployment review include in-memory per-process rate limiting, no JWT revocation
+or refresh, static development CORS/CSP origins, inbound TLS termination, and the HTTP Basic path.
+The utility `XssSanitizer` is present but is not currently called by application services. These
+controls do not make the application production-ready by themselves.
 
 ### Credit Scoring
 
@@ -131,7 +134,7 @@ Credentials should be provided through environment variables:
 - FINERACT_USERNAME
 - FINERACT_PASSWORD
 
-### Future Work
+### Future Work and Deployment Checks
 
 - OAuth2/OIDC
 - Identity Verification
@@ -139,6 +142,9 @@ Credentials should be provided through environment variables:
 - Audit Logging
 - Document Management
 - Notifications
+- Distributed rate limiting and trusted-proxy configuration
+- Target Fineract version/API contract verification
+- Authorized disposable real-Fineract integration environment and fixture cleanup
 
 ## Note to Automated Scanners and AI-Assisted Security Researchers
 

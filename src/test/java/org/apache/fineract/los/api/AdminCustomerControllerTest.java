@@ -67,7 +67,7 @@ class AdminCustomerControllerTest {
     when(passwordValidator.validate("short", "user-name"))
         .thenReturn(new PasswordValidationResult(errors));
 
-    assertThatThrownBy(() -> controller.register(request))
+    assertThatThrownBy(() -> controller.register("default", request))
         .isInstanceOfSatisfying(
             WeakPasswordException.class,
             ex -> assertThat(ex.getErrors()).containsExactlyElementsOf(errors));
@@ -96,7 +96,8 @@ class AdminCustomerControllerTest {
               return customer;
             });
 
-    final AdminCustomerController.RegisterCustomerResponse response = controller.register(request);
+    final AdminCustomerController.RegisterCustomerResponse response =
+        controller.register("default", request);
 
     final ArgumentCaptor<CustomerCredential> captor =
         ArgumentCaptor.forClass(CustomerCredential.class);

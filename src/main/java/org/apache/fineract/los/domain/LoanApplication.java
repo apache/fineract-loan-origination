@@ -30,7 +30,9 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Objects;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
@@ -113,6 +115,22 @@ public class LoanApplication {
   @Column(name = "tenor_months")
   private Integer tenorMonths;
 
+  @Setter(lombok.AccessLevel.NONE)
+  @Column(name = "expected_disbursement_date")
+  private LocalDate expectedDisbursementDate;
+
+  @Setter(lombok.AccessLevel.NONE)
+  @Column(name = "approved_on_date")
+  private LocalDate approvedOnDate;
+
+  @Setter(lombok.AccessLevel.NONE)
+  @Column(name = "submitted_at")
+  private LocalDateTime submittedAt;
+
+  @Setter(lombok.AccessLevel.NONE)
+  @Column(name = "actual_disbursement_date")
+  private LocalDate actualDisbursementDate;
+
   /**
    * Fineract loan product identifier this application will be disbursed against. Populated at
    * application creation time (institution configures a default product per loan purpose, or the
@@ -176,4 +194,59 @@ public class LoanApplication {
   @LastModifiedDate
   @Column(name = "updated_at", nullable = false)
   private LocalDateTime updatedAt;
+
+  public void setExpectedDisbursementDate(final LocalDate date) {
+    if (expectedDisbursementDate != null && !Objects.equals(expectedDisbursementDate, date)) {
+      throw new IllegalStateException("Expected disbursement date is immutable once recorded.");
+    }
+    if (expectedDisbursementDate == null
+        && status != null
+        && status != LoanApplicationStatus.DRAFT
+        && status != LoanApplicationStatus.REFERRED) {
+      throw new IllegalStateException(
+          "Expected disbursement date cannot be added after approval has started.");
+    }
+    expectedDisbursementDate = date;
+  }
+
+  public void setApprovedOnDate(final LocalDate date) {
+    if (approvedOnDate != null && !Objects.equals(approvedOnDate, date)) {
+      throw new IllegalStateException("Approval date is immutable once recorded.");
+    }
+    if (status != LoanApplicationStatus.APPROVED) {
+      throw new IllegalStateException("Approval date can only be recorded after final approval.");
+    }
+    approvedOnDate = date;
+  }
+
+  public void setSubmittedAt(final LocalDateTime timestamp) {
+    if (timestamp == null) {
+      throw new IllegalArgumentException("Recorded application submission timestamp is required.");
+    }
+    if (status != LoanApplicationStatus.SUBMITTED) {
+      throw new IllegalStateException("Submission date can only be recorded after submission.");
+    }
+    if (approvedOnDate != null || actualDisbursementDate != null) {
+      throw new IllegalStateException("Submission date cannot change after approval.");
+    }
+    submittedAt = timestamp;
+  }
+
+  public LocalDate getSubmittedOnDate() {
+    return submittedAt == null ? null : submittedAt.toLocalDate();
+  }
+
+  public void setActualDisbursementDate(final LocalDate date) {
+    if (date == null) {
+      throw new IllegalArgumentException("Verified actual disbursement date is required.");
+    }
+    if (actualDisbursementDate != null && !Objects.equals(actualDisbursementDate, date)) {
+      throw new IllegalStateException("Actual disbursement date is immutable once verified.");
+    }
+    if (status != LoanApplicationStatus.DISBURSED) {
+      throw new IllegalStateException(
+          "Actual disbursement date can only be recorded with a verified DISBURSED transition.");
+    }
+    actualDisbursementDate = date;
+  }
 }

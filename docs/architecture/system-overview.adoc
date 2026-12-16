@@ -42,7 +42,8 @@ The LOS does not own:
 * Client master data
 * Loan product configuration
 
-All of those remain in Apache Fineract. The disbursement bridge is the single handoff point — once an application reaches `DISBURSED`, all subsequent operations happen in Fineract.
+All of those remain in Apache Fineract. The LOS verifies the remote loan and disbursement
+transaction before it marks the application `DISBURSED`; later servicing remains in Fineract.
 
 == Component Diagram
 
@@ -69,12 +70,14 @@ All of those remain in Apache Fineract. The disbursement bridge is the single ha
 ┌─────────────────────────────────────────────────────┐
 │                   PostgreSQL                         │
 └────────────────┬────────────────────────────────────┘
-                 │ (disbursement only)
+                 │ (staff authentication, client/product reads, loan lifecycle, reconciliation)
                  ▼
 ┌─────────────────────────────────────────────────────┐
 │           Apache Fineract (External)                 │
-│  POST /api/v1/loans          (disbursement)          │
-│  POST /api/v1/authentication (staff login)           │
+│  Client/product/template reads                        │
+│  Loan create / approve / disburse                    │
+│  Loan / transaction reconciliation reads              │
+│  Staff authentication                                │
 └─────────────────────────────────────────────────────┘
 ----
 
@@ -117,7 +120,7 @@ For the full transition map and validation rules, see link:../workflows/loan-ori
 | All stages approved; transitions to `APPROVED`
 
 | Disbursement
-| Staff triggers; LOS calls Fineract `POST /api/v1/loans`; Fineract loan ID recorded; transitions to `DISBURSED`
+| Staff triggers a durable operation; the LOS creates, approves, and disburses through Fineract, reads back the loan and transaction, and reaches `DISBURSED` only after matching evidence is verified
 |===
 
 == Technology Stack
@@ -127,16 +130,16 @@ For the full transition map and validation rules, see link:../workflows/loan-ori
 | Layer | Technology
 
 | Backend
-| Java 21, Spring Boot 4.1, Spring Security 6, Spring Data JPA
+| Java 21, Spring Boot 4.1, Spring Security, Spring Data JPA
 
 | Frontend
-| Angular 21, TypeScript, TailwindCSS
+| Angular 22, TypeScript, TailwindCSS
 
 | Database
 | PostgreSQL 15
 
 | Authentication
-| JWT (HS512), BCrypt (customer passwords)
+| Signed JWTs; Argon2-default customer password hashes with legacy BCrypt verification
 
 | Build
 | Maven 3.9, Node.js 22
@@ -147,18 +150,24 @@ For the full transition map and validation rules, see link:../workflows/loan-ori
 
 == Multi-Tenancy
 
-The LOS is multi-tenant. Every entity carries a `tenantId` column. All repository queries are filtered by `tenantId`. The JWT token contains the `tenantId` claim; the request filter validates it matches the `X-Fineract-Platform-TenantId` header on every request. A mismatch returns `403 Forbidden`.
-
-This means one LOS deployment can serve multiple isolated institutions with no data leakage between them.
+LOS application and credential data is tenant-scoped. JWT requests derive tenant identity from the
+signed claim, reject a mismatched `X-Fineract-Platform-TenantId`, and bind the claim when the header
+is omitted. Fineract Basic-auth access uses the single tenant configured for the adapter. Tenant
+isolation tests cover omitted and mismatched tenant headers and cross-tenant requests.
 
 == External System Boundary
 
-Fineract is treated as an external system. The LOS communicates with it over REST. There are exactly two integration points:
+Fineract is treated as an external system. The LOS communicates with it over REST. Adapter calls
+include:
 
 * **Staff login** — credentials validated against Fineract's `/api/v1/authentication`
-* **Loan disbursement** — loan account created via Fineract's `/api/v1/loans`
+* **Client/product validation** — reads configured client, product, and templates
+* **Loan lifecycle** — create, approve, and disburse commands followed by remote verification
+* **Recovery** — loan and transaction reads to reconcile uncertain commands
 
-Both are behind an interface (`FineractIntegrationPort`) with a real and a mock adapter. See link:integration.adoc[Integration Architecture] for details.
+These calls are behind `FineractLoanApiClient`, implemented by the REST and mock adapters.
+Fineract staff, roles, clients, and loan products are provisioned in Fineract administration; the
+LOS does not create those fixtures. See link:integration.adoc[Integration Architecture] for details.
 
 == Further Reading
 

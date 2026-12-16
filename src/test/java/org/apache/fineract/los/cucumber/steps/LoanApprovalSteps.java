@@ -21,7 +21,6 @@ package org.apache.fineract.los.cucumber.steps;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.cucumber.java.Before;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
@@ -44,12 +43,6 @@ public class LoanApprovalSteps {
   @Autowired private ApprovalStageRepository approvalStageRepository;
 
   @Autowired private ApprovalWorkflowService approvalWorkflowService;
-
-  @Before
-  public void setUp() {
-    approvalStageRepository.deleteAll();
-    loanApplicationRepository.deleteAll();
-  }
 
   @Given("a loan application with reference {string} exists in UNDER_REVIEW status")
   public void aLoanApplicationExists(String ref) {

@@ -21,6 +21,8 @@ package org.apache.fineract.los.repository;
 
 import java.util.Optional;
 import org.apache.fineract.los.domain.StaffCredential;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface StaffCredentialRepository extends JpaRepository<StaffCredential, Long> {
@@ -30,4 +32,8 @@ public interface StaffCredentialRepository extends JpaRepository<StaffCredential
   Optional<StaffCredential> findByUsername(String username);
 
   boolean existsByUsernameAndTenantId(String username, String tenantId);
+
+  Page<StaffCredential> findAllByTenantId(String tenantId, Pageable pageable);
+
+  java.util.Optional<StaffCredential> findByIdAndTenantId(Long id, String tenantId);
 }

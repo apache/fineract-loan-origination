@@ -10,24 +10,25 @@
 
 Feature: Multi-Stage Loan Approval Workflow
 
-  Background:
-    Given a loan application with reference "LOS-TEST-001" exists in UNDER_REVIEW status
-
   Scenario: Loan Officer approves — application stays UNDER_REVIEW
-    When the "LOAN_OFFICER" officer "lo.officer" approves application "LOS-TEST-001"
-    Then the application "LOS-TEST-001" status is "UNDER_REVIEW"
+    Given a loan application with reference "LOS-TEST-LO" exists in UNDER_REVIEW status
+    When the "LOAN_OFFICER" officer "lo.officer" approves application "LOS-TEST-LO"
+    Then the application "LOS-TEST-LO" status is "UNDER_REVIEW"
 
   Scenario: Credit Committee approves — application stays UNDER_REVIEW
-    When the "LOAN_OFFICER" officer "lo.officer" approves application "LOS-TEST-001"
-    And the "CREDIT_COMMITTEE" officer "cc.officer" approves application "LOS-TEST-001"
-    Then the application "LOS-TEST-001" status is "UNDER_REVIEW"
+    Given a loan application with reference "LOS-TEST-CC" exists in UNDER_REVIEW status
+    When the "LOAN_OFFICER" officer "lo.officer" approves application "LOS-TEST-CC"
+    And the "CREDIT_COMMITTEE" officer "cc.officer" approves application "LOS-TEST-CC"
+    Then the application "LOS-TEST-CC" status is "UNDER_REVIEW"
 
   Scenario: Branch Manager approves final stage — application moves to APPROVED
-    When the "LOAN_OFFICER" officer "lo.officer" approves application "LOS-TEST-001"
-    And the "CREDIT_COMMITTEE" officer "cc.officer" approves application "LOS-TEST-001"
-    And the "BRANCH_MANAGER" officer "bm.officer" approves application "LOS-TEST-001"
-    Then the application "LOS-TEST-001" status is "APPROVED"
+    Given a loan application with reference "LOS-TEST-BM" exists in UNDER_REVIEW status
+    When the "LOAN_OFFICER" officer "lo.officer" approves application "LOS-TEST-BM"
+    And the "CREDIT_COMMITTEE" officer "cc.officer" approves application "LOS-TEST-BM"
+    And the "BRANCH_MANAGER" officer "bm.officer" approves application "LOS-TEST-BM"
+    Then the application "LOS-TEST-BM" status is "APPROVED"
 
   Scenario: Any stage rejects — application moves to REJECTED
-    When the "LOAN_OFFICER" officer "lo.officer" rejects application "LOS-TEST-001" with comment "Insufficient income"
-    Then the application "LOS-TEST-001" status is "REJECTED"
+    Given a loan application with reference "LOS-TEST-REJECT" exists in UNDER_REVIEW status
+    When the "LOAN_OFFICER" officer "lo.officer" rejects application "LOS-TEST-REJECT" with comment "Insufficient income"
+    Then the application "LOS-TEST-REJECT" status is "REJECTED"

@@ -263,6 +263,11 @@ under the License.
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-failsafe-plugin</artifactId>
+                <configuration>
+                    <excludes>
+                        <exclude>**/RealFineractCucumberIT.java</exclude>
+                    </excludes>
+                </configuration>
                 <executions>
                 <execution>
                     <goals>
@@ -344,5 +349,28 @@ under the License.
 
         </plugins>
     </build>
+
+    <profiles>
+        <profile>
+            <id>real-fineract-cucumber</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-failsafe-plugin</artifactId>
+                        <configuration>
+                            <includes combine.self="override">
+                                <include>**/*IT.java</include>
+                            </includes>
+                            <excludes combine.self="override" />
+                            <systemPropertyVariables>
+                                <los.real-fineract.it>true</los.real-fineract.it>
+                            </systemPropertyVariables>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 
 </project>

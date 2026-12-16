@@ -19,10 +19,18 @@
 
 package org.apache.fineract.los.bridge;
 
+import java.util.List;
+import java.util.Optional;
+import org.apache.fineract.los.bridge.dto.FineractClientDetailsResponse;
+import org.apache.fineract.los.bridge.dto.FineractLoanApplicationTemplateResponse;
 import org.apache.fineract.los.bridge.dto.FineractLoanCreateRequest;
 import org.apache.fineract.los.bridge.dto.FineractLoanCreateResponse;
+import org.apache.fineract.los.bridge.dto.FineractLoanDetailsResponse;
+import org.apache.fineract.los.bridge.dto.FineractLoanProductResponse;
+import org.apache.fineract.los.bridge.dto.FineractLoanProductTemplateResponse;
 import org.apache.fineract.los.bridge.dto.FineractLoanRequest;
 import org.apache.fineract.los.bridge.dto.FineractLoanResponse;
+import org.apache.fineract.los.bridge.dto.FineractLoanTransactionResponse;
 
 /**
  * Adapter boundary between the LOS disbursement bridge and Apache Fineract's core REST API.
@@ -44,6 +52,23 @@ import org.apache.fineract.los.bridge.dto.FineractLoanResponse;
  * /loans/{loanId}?command=disburse — disburses funds
  */
 public interface FineractLoanApiClient {
+
+  FineractLoanProductResponse getLoanProductById(Long productId);
+
+  FineractClientDetailsResponse getClientById(Long clientId);
+
+  FineractLoanProductTemplateResponse getLoanProductTemplate();
+
+  FineractLoanApplicationTemplateResponse getLoanApplicationTemplate(Long clientId, Long productId);
+
+  FineractLoanDetailsResponse getLoan(Long loanId);
+
+  Optional<FineractLoanDetailsResponse> getLoanByExternalReference(String externalReference);
+
+  List<FineractLoanTransactionResponse> getLoanTransactions(Long loanId);
+
+  Optional<FineractLoanTransactionResponse> getLoanTransactionByExternalId(
+      Long loanId, String externalTransactionId);
 
   /**
    * Creates a loan in Fineract for an approved LOS application.

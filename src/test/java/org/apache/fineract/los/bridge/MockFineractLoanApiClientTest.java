@@ -20,12 +20,14 @@
 package org.apache.fineract.los.bridge;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
 import org.apache.fineract.los.bridge.dto.FineractLoanCreateRequest;
+import org.apache.fineract.los.bridge.dto.FineractLoanRequest;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -52,5 +54,50 @@ class MockFineractLoanApiClientTest {
     assertThat(firstInstance.createLoan(request).getLoanId()).isEqualTo(100002L);
     assertThat(restartedInstance.createLoan(request).getLoanId()).isEqualTo(100003L);
     verify(jdbcTemplate, org.mockito.Mockito.times(3)).queryForObject(NEXT_ID_SQL, Long.class);
+  }
+
+  @Test
+  void readOperationsReflectMockLifecycleWithoutChangingWriteResponses() {
+    final JdbcTemplate jdbcTemplate = mock(JdbcTemplate.class);
+    when(jdbcTemplate.queryForObject(NEXT_ID_SQL, Long.class)).thenReturn(9001L);
+    final MockFineractLoanApiClient client = new MockFineractLoanApiClient(jdbcTemplate);
+    final FineractLoanCreateRequest createRequest =
+        FineractLoanCreateRequest.builder()
+            .clientId(42L)
+            .productId(17L)
+            .principal(new BigDecimal("100.00"))
+            .build();
+
+    final var created = client.createLoan(createRequest);
+
+    assertThat(created.getLoanId()).isEqualTo(9001L);
+    assertThat(client.getLoanProductById(17L).getId()).isEqualTo(17L);
+    assertThat(client.getLoanProductById(17L).getPrincipal()).isNull();
+    assertThat(client.getLoanApplicationTemplate(42L, 17L).getProductId()).isEqualTo(17L);
+    assertThat(client.getLoan(9001L).getStatus().getCode())
+        .isEqualTo("loanStatusType.submitted.and.pending.approval");
+
+    final FineractLoanRequest dateRequest =
+        FineractLoanRequest.builder()
+            .approvedOnDate("03 December 2026")
+            .actualDisbursementDate("03 December 2026")
+            .transactionAmount(new BigDecimal("100.00"))
+            .externalId("LOS-DISB-operation-1")
+            .build();
+    assertThat(client.approveLoan(9001L, dateRequest).getLoanId()).isEqualTo(9001L);
+    assertThat(client.getLoan(9001L).getStatus().getCode()).isEqualTo("loanStatusType.approved");
+    assertThat(client.disburseLoan(9001L, dateRequest).getLoanId()).isEqualTo(9001L);
+    assertThat(client.getLoan(9001L).getStatus().getCode()).isEqualTo("loanStatusType.active");
+    assertThat(client.getLoanTransactions(9001L)).hasSize(1);
+    assertThat(client.getLoanTransactions(9001L).getFirst().getType().getDisbursement()).isTrue();
+    assertThat(
+            client
+                .getLoanTransactionByExternalId(9001L, "LOS-DISB-operation-1")
+                .orElseThrow()
+                .getExternalId())
+        .isEqualTo("LOS-DISB-operation-1");
+    assertThat(client.getLoanTransactionByExternalId(9001L, "LOS-DISB-absent")).isEmpty();
+    assertThat(client.getLoanByExternalReference("not-present")).isEmpty();
+    assertThatThrownBy(() -> client.getLoan(9002L)).isInstanceOf(IllegalArgumentException.class);
   }
 }

@@ -51,6 +51,9 @@ public class FineractLoanRequest {
   /** Optional override of transaction amount during disbursement. */
   private final BigDecimal transactionAmount;
 
+  /** Stable LOS transaction identity for a disbursement command. */
+  private final String externalId;
+
   /** Optional fixed EMI amount. */
   private final BigDecimal fixedEmiAmount;
 

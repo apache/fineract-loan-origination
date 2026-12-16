@@ -20,6 +20,7 @@
 package org.apache.fineract.los.api.dto.response;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import lombok.Builder;
 import lombok.Getter;
@@ -42,6 +43,10 @@ public class LoanApplicationResponse {
   private final String currency;
   private final String loanPurpose;
   private final Integer tenorMonths;
+  private final LocalDate expectedDisbursementDate;
+  private final LocalDate submittedOnDate;
+  private final LocalDate approvedOnDate;
+  private final LocalDate actualDisbursementDate;
   private final Long fineractLoanProductId;
   private final Long fineractLoanId;
   private final Long fineractClientId;
@@ -68,6 +73,10 @@ public class LoanApplicationResponse {
         .currency(app.getCurrency())
         .loanPurpose(app.getLoanPurpose())
         .tenorMonths(app.getTenorMonths())
+        .expectedDisbursementDate(app.getExpectedDisbursementDate())
+        .submittedOnDate(app.getSubmittedOnDate())
+        .approvedOnDate(app.getApprovedOnDate())
+        .actualDisbursementDate(app.getActualDisbursementDate())
         .fineractLoanProductId(app.getFineractLoanProductId())
         .fineractLoanId(app.getFineractLoanId())
         .fineractClientId(app.getFineractClientId())
@@ -96,6 +105,10 @@ public class LoanApplicationResponse {
         .currency(app.getCurrency())
         .loanPurpose(app.getLoanPurpose())
         .tenorMonths(app.getTenorMonths())
+        .expectedDisbursementDate(app.getExpectedDisbursementDate())
+        .submittedOnDate(app.getSubmittedOnDate())
+        .approvedOnDate(app.getApprovedOnDate())
+        .actualDisbursementDate(app.getActualDisbursementDate())
         .fineractLoanProductId(app.getFineractLoanProductId())
         .fineractLoanId(app.getFineractLoanId())
         .fineractClientId(app.getFineractClientId())
@@ -129,6 +142,10 @@ public class LoanApplicationResponse {
         .currency(app.getCurrency())
         .loanPurpose(app.getLoanPurpose())
         .tenorMonths(app.getTenorMonths())
+        .expectedDisbursementDate(app.getExpectedDisbursementDate())
+        .submittedOnDate(app.getSubmittedOnDate())
+        .approvedOnDate(app.getApprovedOnDate())
+        .actualDisbursementDate(app.getActualDisbursementDate())
         .fineractLoanProductId(app.getFineractLoanProductId())
         .fineractLoanId(app.getFineractLoanId())
         .fineractClientId(app.getFineractClientId())
@@ -164,6 +181,10 @@ public class LoanApplicationResponse {
         .currency(app.getCurrency())
         .loanPurpose(app.getLoanPurpose())
         .tenorMonths(app.getTenorMonths())
+        .expectedDisbursementDate(app.getExpectedDisbursementDate())
+        .submittedOnDate(app.getSubmittedOnDate())
+        .approvedOnDate(app.getApprovedOnDate())
+        .actualDisbursementDate(app.getActualDisbursementDate())
         .fineractLoanProductId(app.getFineractLoanProductId())
         .fineractLoanId(app.getFineractLoanId())
         .fineractClientId(app.getFineractClientId())

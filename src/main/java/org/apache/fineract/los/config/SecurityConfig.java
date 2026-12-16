@@ -20,9 +20,11 @@
 package org.apache.fineract.los.config;
 
 import java.util.List;
+import org.apache.fineract.los.bridge.FineractClientProperties;
 import org.apache.fineract.los.security.FineractAuthenticationProvider;
 import org.apache.fineract.los.security.JwtAuthFilter;
 import org.apache.fineract.los.security.JwtService;
+import org.apache.fineract.los.security.TenantBindingFilter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
@@ -36,6 +38,7 @@ import org.springframework.security.crypto.password.DelegatingPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.authentication.www.BasicAuthenticationFilter;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
 import org.springframework.security.web.header.writers.StaticHeadersWriter;
 import org.springframework.web.cors.CorsConfiguration;
@@ -73,13 +76,17 @@ public class SecurityConfig {
    */
   @Bean
   @Order(1)
-  SecurityFilterChain jwtSecurityFilterChain(final HttpSecurity http, final JwtService jwtService)
+  SecurityFilterChain jwtSecurityFilterChain(
+      final HttpSecurity http,
+      final JwtService jwtService,
+      final FineractClientProperties fineractProperties)
       throws Exception {
 
     http.securityMatcher("/api/v1/customer/**")
         .cors(cors -> cors.configurationSource(corsConfigurationSource()))
         .authorizeHttpRequests(auth -> auth.anyRequest().hasRole("CUSTOMER"))
         .addFilterBefore(new JwtAuthFilter(jwtService), UsernamePasswordAuthenticationFilter.class)
+        .addFilterAfter(new TenantBindingFilter(fineractProperties), JwtAuthFilter.class)
         .csrf(csrf -> csrf.ignoringRequestMatchers("/api/v1/customer/**"))
         .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
         .httpBasic(AbstractHttpConfigurer::disable)
@@ -126,7 +133,8 @@ public class SecurityConfig {
   SecurityFilterChain staffSecurityFilterChain(
       final HttpSecurity http,
       final FineractAuthenticationProvider fineractAuthenticationProvider,
-      final JwtService jwtService)
+      final JwtService jwtService,
+      final FineractClientProperties fineractProperties)
       throws Exception {
 
     http.csrf(csrf -> csrf.ignoringRequestMatchers("/api/**"))
@@ -135,6 +143,8 @@ public class SecurityConfig {
             session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
         .authenticationProvider(fineractAuthenticationProvider)
         .addFilterBefore(new JwtAuthFilter(jwtService), UsernamePasswordAuthenticationFilter.class)
+        .addFilterAfter(
+            new TenantBindingFilter(fineractProperties), BasicAuthenticationFilter.class)
         .authorizeHttpRequests(
             auth ->
                 auth.requestMatchers(

@@ -93,7 +93,8 @@ class CustomerLoanApplicationControllerTest {
             stateMachine,
             creditScoringService,
             approvalStageRepository,
-            new ApprovalWorkflowProperties());
+            new ApprovalWorkflowProperties(),
+            new org.springframework.jdbc.core.JdbcTemplate());
     final CustomerLoanApplicationController controller =
         new CustomerLoanApplicationController(
             loanApplicationService, creditScoringService, approvalStageRepository);

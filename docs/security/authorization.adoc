@@ -50,8 +50,8 @@ Authorization is role-based. Each authenticated user has exactly one role, extra
 | All tenant applications; record decisions at BRANCH_MANAGER stage; trigger disbursement
 
 | `ROLE_ADMIN`
-| Staff
-| All of the above plus customer credential management
+| Fineract `Super user` authenticated through Basic Auth
+| LOS admin management routes, scoped to the configured Fineract tenant
 |===
 
 Staff roles are derived from Fineract role names at login time (see link:authentication.adoc[Authentication]).
@@ -94,14 +94,17 @@ If the role does not match, the service throws an exception that maps to `403 Fo
 
 All repository queries include `tenantId` as a filter parameter. Cross-tenant queries are structurally impossible — a query for application `LOS-2026-00042` in tenant `bank-a` returns empty if the application belongs to tenant `default`.
 
-`tenantId` is set during authentication (embedded in the JWT claim) and extracted by `JwtAuthFilter` into the `CustomerPrincipal` or the security context. Services read it from the authenticated principal or request context — never from user-supplied input.
-
-**Pending PR** (`feature/FINERACT-2442-updates-security`): adds an explicit check in `JwtAuthFilter` that the JWT `tenantId` claim matches the `X-Fineract-Platform-TenantId` request header, returning `403 Forbidden` on mismatch. Until this PR merges, tenant isolation relies solely on the repository layer.
+`tenantId` is set during authentication and carried in a signed JWT claim. `JwtAuthFilter` rejects
+a mismatched `X-Fineract-Platform-TenantId` header and supplies the JWT tenant when the header is
+omitted. `TenantBindingFilter` applies the same binding to controller methods that accept a tenant
+header. Staff Basic Auth is bound to the single tenant configured for the Fineract adapter. Admin
+request bodies and query parameters must match that trusted tenant, and service queries use the
+trusted tenant. These controls are covered by tenant-binding, controller, and Cucumber tests.
 
 == Authorization Failures
 
 * `401 Unauthorized` — missing, invalid, or expired JWT.
-* `403 Forbidden` — authenticated but insufficient permissions (wrong role, stage mismatch, tenant mismatch, or customer accessing another customer's data).
+* `403 Forbidden` — authenticated but insufficient permissions (wrong role, stage mismatch, or tenant mismatch).
 * `404 Not Found` — used instead of `403` when a customer requests an application that exists but belongs to a different customer, to avoid leaking existence information.
 * `409 Conflict` — duplicate approval decision.
 

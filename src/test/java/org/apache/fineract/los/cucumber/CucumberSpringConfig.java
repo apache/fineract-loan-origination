@@ -23,6 +23,7 @@ import io.cucumber.spring.CucumberContextConfiguration;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -32,11 +33,10 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @CucumberContextConfiguration
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Testcontainers
-@ActiveProfiles("test")
+@ActiveProfiles(resolver = CucumberProfilesResolver.class)
 @TestPropertySource(
     properties = {
       "los.deployment.environment=test",
-      "los.fineract.mock-enabled=true",
       "los.workflow.stages[0]=LOAN_OFFICER",
       "los.workflow.stages[1]=CREDIT_COMMITTEE",
       "los.workflow.stages[2]=BRANCH_MANAGER",
@@ -45,6 +45,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
       "los.workflow.role-mapping.credit_committee=CREDIT_COMMITTEE",
       "los.workflow.role-mapping.branch_manager=BRANCH_MANAGER"
     })
+@Import(org.apache.fineract.los.cucumber.realfineract.RealFineractTestConfiguration.class)
 public class CucumberSpringConfig {
 
   @LocalServerPort public int port;

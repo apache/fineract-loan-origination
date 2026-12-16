@@ -28,6 +28,7 @@ import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.fineract.los.api.dto.response.FineractAuthResponse;
+import org.apache.fineract.los.bridge.FineractClientProperties;
 import org.apache.fineract.los.crypto.PayloadDecryptionService;
 import org.apache.fineract.los.domain.CustomerCredential;
 import org.apache.fineract.los.repository.CustomerCredentialRepository;
@@ -54,6 +55,7 @@ public class AuthController {
   private final PasswordEncoder passwordEncoder;
   private final JwtService jwtService;
   private final FineractCredentialValidationService fineractValidationService;
+  private final FineractClientProperties fineractClientProperties;
   private final ApprovalWorkflowProperties workflowProperties;
   private final PayloadDecryptionService payloadDecryptionService;
   private final jakarta.validation.Validator validator;
@@ -214,6 +216,12 @@ public class AuthController {
   @PostMapping("/staff/login")
   public ResponseEntity<StaffLoginResponse> staffLogin(
       @Valid @RequestBody final StaffLoginRequest request) {
+
+    // Staff credentials are authenticated against the single tenant configured on this adapter.
+    // Do not mint a LOS token for a tenant selected by the request body.
+    if (!fineractClientProperties.getTenantId().equals(request.tenantId())) {
+      return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+    }
 
     log.debug(
         "Staff login attempt: username [{}], tenant [{}]", request.username(), request.tenantId());

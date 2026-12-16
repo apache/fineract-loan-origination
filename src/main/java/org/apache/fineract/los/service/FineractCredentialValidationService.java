@@ -23,7 +23,8 @@ import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.fineract.los.api.dto.response.FineractAuthResponse;
-import org.springframework.beans.factory.annotation.Value;
+import org.apache.fineract.los.bridge.FineractApiBaseUrl;
+import org.apache.fineract.los.bridge.FineractClientProperties;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -39,12 +40,7 @@ import org.springframework.web.client.RestTemplate;
 public class FineractCredentialValidationService {
 
   private final RestTemplate fineractRestTemplate;
-
-  @Value("${los.fineract.base-url}")
-  private String fineractBaseUrl;
-
-  @Value("${los.fineract.tenant-id}")
-  private String tenantId;
+  private final FineractClientProperties fineractClientProperties;
 
   public FineractAuthResponse validate(String username, String password) {
 
@@ -52,7 +48,8 @@ public class FineractCredentialValidationService {
 
       HttpHeaders headers = new HttpHeaders();
       headers.setContentType(MediaType.APPLICATION_JSON);
-      headers.set("Fineract-Platform-TenantId", tenantId);
+      headers.set(
+          fineractClientProperties.getTenantHeaderName(), fineractClientProperties.getTenantId());
 
       Map<String, String> body = new HashMap<>();
       body.put("username", username);
@@ -62,7 +59,8 @@ public class FineractCredentialValidationService {
 
       ResponseEntity<FineractAuthResponse> response =
           fineractRestTemplate.exchange(
-              fineractBaseUrl + "/fineract-provider/api/v1/authentication",
+              FineractApiBaseUrl.normalize(fineractClientProperties.getBaseUrl())
+                  + "/authentication",
               HttpMethod.POST,
               request,
               FineractAuthResponse.class);
@@ -71,18 +69,17 @@ public class FineractCredentialValidationService {
           && response.getBody() != null
           && response.getBody().isAuthenticated()) {
 
-        log.info("Fineract auth OK for user={} roles={}", username, response.getBody().getRoles());
+        log.info("Fineract credential validation succeeded");
         return response.getBody();
       }
 
     } catch (HttpClientErrorException.Unauthorized e) {
 
-      log.warn(
-          "Fineract rejected credentials for user: {} - Status: {}", username, e.getStatusCode());
+      log.warn("Fineract rejected credential validation with status={}", e.getStatusCode());
 
     } catch (Exception e) {
 
-      log.error("Fineract auth call failed for user: {} - Error: {}", username, e.getMessage(), e);
+      log.error("Fineract credential validation request failed");
     }
 
     return null;

@@ -19,6 +19,7 @@
 
 package org.apache.fineract.los.cucumber;
 
+import static io.cucumber.junit.platform.engine.Constants.FILTER_TAGS_PROPERTY_NAME;
 import static io.cucumber.junit.platform.engine.Constants.GLUE_PROPERTY_NAME;
 import static io.cucumber.junit.platform.engine.Constants.PLUGIN_PROPERTY_NAME;
 
@@ -31,5 +32,6 @@ import org.junit.platform.suite.api.Suite;
 @IncludeEngines("cucumber")
 @SelectClasspathResource("features")
 @ConfigurationParameter(key = PLUGIN_PROPERTY_NAME, value = "pretty")
+@ConfigurationParameter(key = FILTER_TAGS_PROPERTY_NAME, value = "not @real-fineract")
 @ConfigurationParameter(key = GLUE_PROPERTY_NAME, value = "org.apache.fineract.los.cucumber")
 public class CucumberIT {}

@@ -1,0 +1,109 @@
+// Licensed to the Apache Software Foundation (ASF) under one
+// or more contributor license agreements. See the NOTICE file
+// distributed with this work for additional information
+// regarding copyright ownership. The ASF licenses this file
+// to you under the Apache License, Version 2.0 (the
+// "License"); you may not use this file except in compliance
+// with the License. You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing,
+// software distributed under the License is distributed on
+// an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+// KIND, either express or implied. See the License for the
+// specific language governing permissions and limitations
+// under the License.
+
+= Opt-in real Fineract Cucumber suite
+
+The `real-fineract-cucumber` Maven profile runs `RealFineractCucumberIT` through the production
+`RestFineractLoanApiClient`, a disposable PostgreSQL Testcontainer, and the real Fineract REST API.
+The suite is excluded from normal `verify` runs. Never run it against production or a shared tenant.
+
+== Required isolated fixture
+
+Obtain explicit authorization and configure a dedicated, disposable, non-production Fineract
+tenant with a dedicated service account. Configure one existing, active test client and one simple
+single-disbursement loan product compatible with the LOS terms validator. Configure the JVM trust
+store for that environment's TLS certificate. The adapter uses normal JVM certificate trust and
+hostname verification; do not disable either.
+
+The suite does **not** provision a Fineract client, staff member, role, or loan product. Provision
+these fixtures in the target Fineract environment before running the test:
+
+. Sign in to the local/disposable Fineract administration UI with its bootstrap administrator.
+   A fresh local developer instance may use its documented bootstrap account (commonly `mifos`),
+   but confirm the credentials from that instance's own setup. Never use bootstrap credentials for
+   production or shared environments.
+. Create a dedicated, least-privilege Fineract role for the integration service account. Use the
+   target instance's Swagger/OpenAPI and role administration screens to grant only the read and
+   loan lifecycle permissions required by the adapter. Permission names and availability can vary
+   by Fineract version; do not copy a role from an unverified checkout.
+. Create a dedicated Fineract user/staff identity in the test tenant and assign that role. Store
+   the username and password in protected environment variables. Do not use the Fineract Super User
+   account for routine integration runs.
+. Create an active synthetic Fineract client and a compatible single-disbursement loan product in
+   the same office/tenant. Capture their IDs and confirm the service account can read the client,
+   product, and templates through the API.
+. Record how the tenant's database and resulting loans will be disposed of or reset. The test
+   cannot clean up disbursed financial records.
+
+Creating a customer portal account through the LOS `/api/v1/admin/customers` endpoint only links
+LOS credentials to an existing Fineract client ID. The LOS `/api/v1/admin/staff` routes manage
+LOS-local staff records; they do not create Fineract users or roles.
+
+The scenario creates one loan and disburses it. Fineract financial records are not automatically
+deleted. Use a tenant that can be safely reset/disposed, or follow the institution's approved
+test-fixture cleanup procedure. Do not reuse an application or loan record. Every run receives a
+new LOS operation UUID and new external IDs, so a rerun creates another loan. A failed run may have
+created, approved, or disbursed the loan; inspect Fineract and the LOS journal before any rerun.
+
+== Required environment
+
+Set these variables only in a protected local test environment or CI secret store. The suite
+reports missing/invalid variable names only and does not print their values.
+
+| Variable | Required value |
+|---|---|
+| `LOS_REAL_FINERACT_ENABLED` | `true` |
+| `LOS_REAL_FINERACT_ISOLATED_NON_PRODUCTION` | `true`, confirming authorized isolated disposable tenant |
+| `LOS_REAL_FINERACT_BASE_URL` | HTTPS Fineract origin/API base; no embedded credentials, query, or fragment |
+| `LOS_REAL_FINERACT_TENANT_ID` | Dedicated test tenant ID |
+| `LOS_REAL_FINERACT_TENANT_HEADER_NAME` | Configured tenant header name |
+| `LOS_REAL_FINERACT_USERNAME` | Dedicated test service-account username |
+| `LOS_REAL_FINERACT_PASSWORD` | Dedicated test service-account password |
+| `LOS_REAL_FINERACT_CLIENT_ID` | Existing active test-client ID |
+| `LOS_REAL_FINERACT_LOAN_PRODUCT_ID` | Compatible single-disbursement product ID |
+| `LOS_REAL_FINERACT_AMOUNT` | Positive amount accepted by that product |
+| `LOS_REAL_FINERACT_CURRENCY` | Three-letter uppercase currency accepted by that product |
+| `LOS_REAL_FINERACT_TENOR_MONTHS` | Positive term accepted by that product |
+| `LOS_REAL_FINERACT_EXPECTED_DISBURSEMENT_DATE` | Explicit ISO date permitted by the tenant's approved business-date policy |
+| `LOS_REAL_FINERACT_LOST_RESPONSE_AFTER` | One of `create`, `approve`, or `disburse` |
+
+The scenario deliberately suppresses the response after the selected real Fineract POST has
+succeeded, then retries the LOS operation. It verifies read-only reconciliation against Fineract
+and asserts that create, approve, and disburse POSTs each occurred once. Run the suite separately
+with each `LOST_RESPONSE_AFTER` value only when the operator accepts the additional permanent test
+loan each run creates.
+
+== Run
+
+From the repository root, after setting and reviewing every variable above:
+
+[source,shell]
+----
+./mvnw -Preal-fineract-cucumber -Dit.test=RealFineractCucumberIT verify
+----
+
+On Windows PowerShell, use `.\mvnw.cmd -Preal-fineract-cucumber "-Dit.test=RealFineractCucumberIT" verify`.
+The profile enables only this Failsafe suite when selected by `it.test`; a configuration guard
+fails before any Fineract request if the required opt-in, fixture, date, or HTTPS settings are
+missing or invalid.
+
+The standard mock Cucumber suite remains suitable for CI and covers uncertain, missing, duplicate,
+mismatched, and reversed evidence without creating remote financial records. The real suite tests
+one lost-success response point per execution; it does not prove behavior for every Fineract version,
+date policy, network failure mode, or inconsistent remote data shape. It exercises the LOS bridge
+and production REST adapter against Fineract; it does not replace the mock Cucumber tests of the LOS
+HTTP controller boundary.

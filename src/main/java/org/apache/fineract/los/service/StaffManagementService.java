@@ -20,7 +20,6 @@
 package org.apache.fineract.los.service;
 
 import java.time.LocalDateTime;
-import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.fineract.los.domain.StaffCredential;
@@ -28,6 +27,8 @@ import org.apache.fineract.los.exception.WeakPasswordException;
 import org.apache.fineract.los.repository.StaffCredentialRepository;
 import org.apache.fineract.los.validation.PasswordValidationResult;
 import org.apache.fineract.los.validation.PasswordValidator;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -94,10 +95,8 @@ public class StaffManagementService {
    * @return list of all staff credentials (active and inactive)
    */
   @Transactional(readOnly = true)
-  public List<StaffCredential> listStaff(final String tenantId) {
-    return staffCredentialRepository.findAll().stream()
-        .filter(s -> s.getTenantId().equals(tenantId))
-        .toList();
+  public Page<StaffCredential> listStaff(final String tenantId, final Pageable pageable) {
+    return staffCredentialRepository.findAllByTenantId(tenantId, pageable);
   }
 
   /**
@@ -113,9 +112,13 @@ public class StaffManagementService {
    */
   @Transactional
   public StaffCredential updateStaff(
-      final Long id, final String email, final String role, final String plainPassword) {
+      final Long id,
+      final String tenantId,
+      final String email,
+      final String role,
+      final String plainPassword) {
 
-    final StaffCredential staff = getOrThrow(id);
+    final StaffCredential staff = getOrThrow(id, tenantId);
 
     if (plainPassword != null) {
       final String effectiveEmail = email != null ? email : staff.getEmail();
@@ -144,8 +147,8 @@ public class StaffManagementService {
    * @param id staff credential primary key
    */
   @Transactional
-  public void deactivateStaff(final Long id) {
-    final StaffCredential staff = getOrThrow(id);
+  public void deactivateStaff(final Long id, final String tenantId) {
+    final StaffCredential staff = getOrThrow(id, tenantId);
     staff.setActive(false);
     staff.setUpdatedAt(LocalDateTime.now());
     staffCredentialRepository.save(staff);
@@ -158,17 +161,17 @@ public class StaffManagementService {
    * @param id staff credential primary key
    */
   @Transactional
-  public void reactivateStaff(final Long id) {
-    final StaffCredential staff = getOrThrow(id);
+  public void reactivateStaff(final Long id, final String tenantId) {
+    final StaffCredential staff = getOrThrow(id, tenantId);
     staff.setActive(true);
     staff.setUpdatedAt(LocalDateTime.now());
     staffCredentialRepository.save(staff);
     log.info("Staff account reactivated: id={} username={}", id, staff.getUsername());
   }
 
-  private StaffCredential getOrThrow(final Long id) {
+  private StaffCredential getOrThrow(final Long id, final String tenantId) {
     return staffCredentialRepository
-        .findById(id)
+        .findByIdAndTenantId(id, tenantId)
         .orElseThrow(
             () ->
                 new ResponseStatusException(

@@ -72,13 +72,15 @@ Services own business logic and orchestration. Each service has a single primary
 | Validate sequential stage ordering, enforce role-to-stage mapping, persist decisions, trigger state transitions
 
 | `DisbursementBridgeService`
-| Validate prerequisites, build the Fineract request, call the integration port, record the returned loan ID, transition to DISBURSED
+| Persist and execute a durable disbursement operation, reconcile uncertain outcomes through reads, verify the remote loan and transaction, then transition to DISBURSED
 
-| `AuthService`
-| Issue JWTs for customers (BCrypt verification) and delegate to Fineract for staff credential validation
+| `AuthController` and authentication services
+| Validate customer credentials locally; delegate staff credentials to Fineract and issue LOS JWTs
 |===
 
-All public service methods are `@Transactional`. State machine transitions and persistence happen within the same transaction — either fully committed or fully rolled back.
+Services use short database transactions for local state changes. Disbursement HTTP requests are
+performed outside database transactions; each durable operation/attempt update is committed
+separately around the remote call.
 
 === Domain Layer
 
@@ -94,7 +96,9 @@ The domain layer holds JPA entities and enums. It has no dependencies on Spring 
 
 `CreditScore` stores the computed score, risk category, and a JSON breakdown of each factor's contribution. One-to-one with `LoanApplication`, loaded lazily.
 
-`CustomerCredentials` stores BCrypt-hashed customer passwords. Staff passwords are never stored in the LOS.
+`CustomerCredential` stores encoded customer passwords (Argon2 for new hashes, with legacy BCrypt
+support). `StaffCredential` stores LOS-local staff-management records; staff authentication is
+validated against Fineract and is separate from those local records.
 
 ==== Entity Relationships
 
@@ -195,18 +199,25 @@ For approval workflow details, see link:../workflows/approval.adoc[Approval Work
 
 == Integration Boundary
 
-The `bridge/` package contains the integration with Apache Fineract. Domain services depend on the `FineractIntegrationPort` interface. Two adapters implement it:
+The `bridge/` package contains the integration with Apache Fineract. Domain services depend on the
+`FineractLoanApiClient` interface. Two adapters implement it:
 
-* `RealFineractAdapter` — active in production; calls Fineract over HTTPS
-* `MockFineractAdapter` — active in `dev` and `test` profiles; returns a deterministic fake loan ID
+* `RestFineractLoanApiClient` — calls the configured Fineract REST API over HTTPS in production
+* `MockFineractLoanApiClient` — enabled only by explicit configuration in permitted `dev`/`test` profiles
 
-This boundary means domain logic has no HTTP dependencies and is fully testable without a running Fineract instance.
+The REST adapter supports client/product/template reads, loan create/approve/disburse commands, and
+loan/transaction reconciliation reads. The LOS advances only after matching remote evidence is
+verified. Fast automated tests use the mock adapter; a separate opt-in Cucumber integration test
+uses the real REST adapter and requires a disposable authorized Fineract tenant.
 
 For integration details, see link:integration.adoc[Integration Architecture].
 
 == Security
 
-The `security/` package contains JWT filter chains, BCrypt verification for customers, and role extraction from JWT claims. Staff credentials are never stored — they are validated against Fineract on each login.
+The `security/` package contains JWT filter chains, Argon2-default customer password encoding,
+Fineract staff authentication, role checks, tenant binding, and rate limiting. See
+link:../security/security-architecture.adoc[Security Architecture] for current controls and
+deployment limitations.
 
 For authentication and authorization details, see link:../security/index.adoc[Security Documentation].
 

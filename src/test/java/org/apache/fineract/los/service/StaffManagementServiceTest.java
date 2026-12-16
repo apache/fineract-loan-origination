@@ -116,12 +116,12 @@ class StaffManagementServiceTest {
 
     when(passwordEncoder.encode(password)).thenReturn("encoded-password");
 
-    when(repository.findById(1L)).thenReturn(Optional.of(staffCredential));
+    when(repository.findByIdAndTenantId(1L, "default")).thenReturn(Optional.of(staffCredential));
 
     when(repository.save(any(StaffCredential.class)))
         .thenAnswer(invocation -> invocation.getArgument(0));
 
-    service.updateStaff(1L, requestedEmail, null, password);
+    service.updateStaff(1L, "default", requestedEmail, null, password);
 
     verify(passwordValidator).validate(password, "alice", expectedEmail);
     verify(passwordEncoder).encode(password);
@@ -136,12 +136,13 @@ class StaffManagementServiceTest {
     final StaffCredential staffCredential =
         new StaffCredential("alice", "password-hash", "alice@example.com", "ROLE_STAFF", "default");
 
-    when(repository.findById(1L)).thenReturn(Optional.of(staffCredential));
+    when(repository.findByIdAndTenantId(1L, "default")).thenReturn(Optional.of(staffCredential));
 
     when(passwordValidator.validate(password, "alice", "new@example.com"))
         .thenReturn(new PasswordValidationResult(List.of(PasswordValidationError.TOO_SHORT)));
 
-    assertThatThrownBy(() -> service.updateStaff(1L, "new@example.com", "ROLE_ADMIN", password))
+    assertThatThrownBy(
+            () -> service.updateStaff(1L, "default", "new@example.com", "ROLE_ADMIN", password))
         .isInstanceOfSatisfying(
             WeakPasswordException.class,
             ex -> assertThat(ex.getErrors()).containsExactly(PasswordValidationError.TOO_SHORT));
@@ -158,12 +159,13 @@ class StaffManagementServiceTest {
     final StaffCredential staffCredential =
         new StaffCredential("alice", "password-hash", "alice@example.com", "ROLE_STAFF", "default");
 
-    when(repository.findById(1L)).thenReturn(Optional.of(staffCredential));
+    when(repository.findByIdAndTenantId(1L, "default")).thenReturn(Optional.of(staffCredential));
 
     when(repository.save(any(StaffCredential.class)))
         .thenAnswer(invocation -> invocation.getArgument(0));
 
-    StaffCredential result = service.updateStaff(1L, "new-alice@example.com", "ROLE_ADMIN", null);
+    StaffCredential result =
+        service.updateStaff(1L, "default", "new-alice@example.com", "ROLE_ADMIN", null);
 
     assertThat(result.getEmail()).isEqualTo("new-alice@example.com");
     assertThat(result.getRole()).isEqualTo("ROLE_ADMIN");

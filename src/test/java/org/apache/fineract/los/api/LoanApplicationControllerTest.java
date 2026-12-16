@@ -32,6 +32,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.Optional;
+import org.apache.fineract.los.bridge.FineractClientProperties;
 import org.apache.fineract.los.domain.LoanApplication;
 import org.apache.fineract.los.domain.enums.LoanApplicationStatus;
 import org.apache.fineract.los.exception.GlobalExceptionHandler;
@@ -44,12 +45,17 @@ import org.apache.fineract.los.service.LoanApplicationService;
 import org.apache.fineract.los.statemachine.LoanOriginationStateMachine;
 import org.apache.fineract.los.statemachine.LoanStateTransitionValidator;
 import org.apache.fineract.los.workflow.ApprovalWorkflowProperties;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -73,7 +79,14 @@ class LoanApplicationControllerTest {
   @Mock private CreditScoringService creditScoringService;
   @Mock private ApprovalWorkflowService approvalWorkflowService;
 
+  @Mock private JdbcTemplate jdbcTemplate;
+
   private MockMvc mockMvc;
+
+  @AfterEach
+  void clearSecurityContext() {
+    SecurityContextHolder.clearContext();
+  }
 
   @BeforeEach
   void setUp() {
@@ -86,15 +99,35 @@ class LoanApplicationControllerTest {
             stateMachine,
             creditScoringService,
             approvalStageRepository,
-            new ApprovalWorkflowProperties());
+            new ApprovalWorkflowProperties(),
+            jdbcTemplate);
+    org.mockito.Mockito.lenient()
+        .when(jdbcTemplate.queryForObject("SELECT nextval('loan_application_ref_seq')", Long.class))
+        .thenReturn(1L);
     final LoanApplicationController controller =
         new LoanApplicationController(
-            loanApplicationService, creditScoringService, approvalWorkflowService);
+            loanApplicationService,
+            creditScoringService,
+            approvalWorkflowService,
+            fineractProperties());
+    SecurityContextHolder.getContext()
+        .setAuthentication(
+            UsernamePasswordAuthenticationToken.authenticated(
+                "default", null, java.util.List.of(new SimpleGrantedAuthority("ROLE_STAFF"))));
 
     mockMvc =
         MockMvcBuilders.standaloneSetup(controller)
+            .setCustomArgumentResolvers(
+                new org.springframework.security.web.method.annotation
+                    .AuthenticationPrincipalArgumentResolver())
             .setControllerAdvice(new GlobalExceptionHandler())
             .build();
+  }
+
+  private static FineractClientProperties fineractProperties() {
+    final FineractClientProperties properties = new FineractClientProperties();
+    properties.setTenantId(TENANT_ID);
+    return properties;
   }
 
   @Test
@@ -186,7 +219,7 @@ class LoanApplicationControllerTest {
                 .header(TENANT_HEADER, TENANT_ID)
                 .contentType("application/json")
                 .content(
-                    "{\"currency\":\"USD\",\"tenorMonths\":12,\"applicant\":{\"fullName\":\"Ada Doe\"}}"))
+                    "{\"currency\":\"USD\",\"expectedDisbursementDate\":\"2026-12-20\",\"tenorMonths\":12,\"applicant\":{\"fullName\":\"Ada Doe\"}}"))
         .andExpect(status().isBadRequest())
         .andExpect(
             jsonPath("$.details[0]")
@@ -207,7 +240,7 @@ class LoanApplicationControllerTest {
                 .header(TENANT_HEADER, TENANT_ID)
                 .contentType("application/json")
                 .content(
-                    "{\"requestedAmount\":100,\"currency\":\"USD\",\"tenorMonths\":12,\"applicant\":{\"fullName\":\"Ada Doe\"}}"))
+                    "{\"requestedAmount\":100,\"currency\":\"USD\",\"expectedDisbursementDate\":\"2026-12-20\",\"tenorMonths\":12,\"applicant\":{\"fullName\":\"Ada Doe\"}}"))
         .andExpect(status().isCreated());
   }
 

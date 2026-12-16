@@ -29,17 +29,22 @@ import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.los.domain.StaffCredential;
 import org.apache.fineract.los.service.StaffManagementService;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 
 /**
  * Admin-only endpoints for managing LOS staff accounts.
@@ -54,6 +59,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/v1/admin/staff")
 @RequiredArgsConstructor
 public class AdminStaffController {
+
+  private static final String TENANT_HEADER = "X-Fineract-Platform-TenantId";
 
   private final StaffManagementService staffManagementService;
 
@@ -109,31 +116,44 @@ public class AdminStaffController {
   @PostMapping
   @ResponseStatus(HttpStatus.CREATED)
   @PreAuthorize("hasRole('ADMIN')")
-  public StaffResponse createStaff(@Valid @RequestBody final CreateStaffRequest request) {
+  public StaffResponse createStaff(
+      @RequestHeader(TENANT_HEADER) final String tenantId,
+      @Valid @RequestBody final CreateStaffRequest request) {
+    requireTenant(request.tenantId(), tenantId);
     final StaffCredential staff =
         staffManagementService.createStaff(
-            request.username(),
-            request.password(),
-            request.email(),
-            request.role(),
-            request.tenantId());
+            request.username(), request.password(), request.email(), request.role(), tenantId);
     return StaffResponse.from(staff);
   }
 
   @Operation(summary = "List all staff accounts for a tenant")
   @GetMapping
   @PreAuthorize("hasRole('ADMIN')")
-  public List<StaffResponse> listStaff(@RequestParam final String tenantId) {
-    return staffManagementService.listStaff(tenantId).stream().map(StaffResponse::from).toList();
+  public List<StaffResponse> listStaff(
+      @RequestHeader(TENANT_HEADER) final String authenticatedTenant,
+      @RequestParam final String tenantId,
+      @RequestParam(defaultValue = "0") final int page,
+      @RequestParam(defaultValue = "50") final int size) {
+    requireTenant(tenantId, authenticatedTenant);
+    if (page < 0 || size < 1 || size > 200) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid pagination parameters");
+    }
+    return staffManagementService
+        .listStaff(tenantId, PageRequest.of(page, size, Sort.by("id").ascending()))
+        .map(StaffResponse::from)
+        .getContent();
   }
 
   @Operation(summary = "Update a staff account's email, role, or password")
   @PatchMapping("/{id}")
   @PreAuthorize("hasRole('ADMIN')")
   public StaffResponse updateStaff(
-      @PathVariable final Long id, @Valid @RequestBody final UpdateStaffRequest request) {
+      @RequestHeader(TENANT_HEADER) final String tenantId,
+      @PathVariable final Long id,
+      @Valid @RequestBody final UpdateStaffRequest request) {
     final StaffCredential updated =
-        staffManagementService.updateStaff(id, request.email(), request.role(), request.password());
+        staffManagementService.updateStaff(
+            id, tenantId, request.email(), request.role(), request.password());
     return StaffResponse.from(updated);
   }
 
@@ -141,15 +161,24 @@ public class AdminStaffController {
   @PostMapping("/{id}/deactivate")
   @ResponseStatus(HttpStatus.NO_CONTENT)
   @PreAuthorize("hasRole('ADMIN')")
-  public void deactivateStaff(@PathVariable final Long id) {
-    staffManagementService.deactivateStaff(id);
+  public void deactivateStaff(
+      @RequestHeader(TENANT_HEADER) final String tenantId, @PathVariable final Long id) {
+    staffManagementService.deactivateStaff(id, tenantId);
   }
 
   @Operation(summary = "Reactivate a previously deactivated staff account")
   @PostMapping("/{id}/reactivate")
   @ResponseStatus(HttpStatus.NO_CONTENT)
   @PreAuthorize("hasRole('ADMIN')")
-  public void reactivateStaff(@PathVariable final Long id) {
-    staffManagementService.reactivateStaff(id);
+  public void reactivateStaff(
+      @RequestHeader(TENANT_HEADER) final String tenantId, @PathVariable final Long id) {
+    staffManagementService.reactivateStaff(id, tenantId);
+  }
+
+  private static void requireTenant(
+      final String requestedTenant, final String authenticatedTenant) {
+    if (!authenticatedTenant.equals(requestedTenant)) {
+      throw new AccessDeniedException("Tenant identity does not match");
+    }
   }
 }

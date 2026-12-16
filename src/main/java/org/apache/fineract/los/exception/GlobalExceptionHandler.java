@@ -111,8 +111,32 @@ public class GlobalExceptionHandler {
   @ExceptionHandler(FineractIntegrationException.class)
   public ResponseEntity<ErrorResponse> handleFineractIntegration(
       final FineractIntegrationException ex) {
-    log.error("Fineract integration failure", ex);
-    return build(HttpStatus.BAD_GATEWAY, ex.getMessage());
+    log.error(
+        "Fineract integration failure operation={} upstreamStatus={} classification={} rootErrorCode={} errorCode={} correlationId={} retrySafety={}",
+        ex.getOperation(),
+        ex.getUpstreamStatus(),
+        ex.getClassification(),
+        ex.getUpstreamRootErrorCode(),
+        ex.getUpstreamErrorCode(),
+        ex.getCorrelationId(),
+        ex.getRetrySafety());
+    final HttpStatus status =
+        switch (ex.getClassification()) {
+          case VALIDATION, DOMAIN_RULE, INVALID_STATE -> HttpStatus.UNPROCESSABLE_ENTITY;
+          case NOT_FOUND -> HttpStatus.FAILED_DEPENDENCY;
+          case CONFLICT, DUPLICATE_EXTERNAL_ID -> HttpStatus.CONFLICT;
+          case RATE_LIMITED -> HttpStatus.SERVICE_UNAVAILABLE;
+          case TIMEOUT -> HttpStatus.GATEWAY_TIMEOUT;
+          case AUTHENTICATION,
+              AUTHORIZATION,
+              SERVER_ERROR,
+              CONNECTION_FAILURE,
+              TLS_FAILURE,
+              INVALID_RESPONSE,
+              UNEXPECTED_RESPONSE ->
+              HttpStatus.BAD_GATEWAY;
+        };
+    return build(status, "Fineract integration failed. Contact an operator with the request ID.");
   }
 
   @ExceptionHandler(MethodArgumentNotValidException.class)

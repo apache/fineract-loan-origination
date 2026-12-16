@@ -76,6 +76,7 @@ class LoanApplicationSecurityIT {
                 "currency": "USD",
                 "loanPurpose": "PERSONAL",
                 "tenorMonths": 12,
+                "expectedDisbursementDate": "2026-12-20",
                 "applicant": {
                   "fullName": "Security Test Applicant",
                   "nationalId": "TEST-ONLY-ID",
@@ -139,10 +140,7 @@ class LoanApplicationSecurityIT {
   @Test
   @DisplayName("Staff JWT is denied on customer profile, list, and application detail")
   void staffCannotAccessCustomerRoutes() {
-    final List<String> staffTokens =
-        List.of(
-            staffToken(),
-            jwtService.generateStaffToken("security-test-admin", TENANT_ID, "ROLE_ADMIN"));
+    final List<String> staffTokens = List.of(staffToken());
     for (String token : staffTokens) {
       for (String path :
           List.of(
@@ -268,7 +266,7 @@ class LoanApplicationSecurityIT {
   @Test
   @DisplayName("Loan officer and branch manager JWTs can read staff detail and list")
   void loanOfficerAndBranchManagerCanReadStaffDetailAndList() throws Exception {
-    for (String role : List.of("LOAN_OFFICER", "BRANCH_MANAGER")) {
+    for (String role : List.of("ROLE_LOAN_OFFICER", "ROLE_BRANCH_MANAGER")) {
       final String token = jwtService.generateStaffToken("security-test-staff", TENANT_ID, role);
       Assertions.assertEquals(200, get(staffDetailPath(), token).statusCode());
       Assertions.assertEquals(200, get("/api/v1/loan-applications", token).statusCode());

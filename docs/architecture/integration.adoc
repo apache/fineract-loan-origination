@@ -25,12 +25,15 @@ toc::[]
 
 == Overview
 
-The LOS integrates with Apache Fineract at exactly two points:
+The LOS integrates with Apache Fineract for:
 
-1. **Staff authentication** — staff credentials are validated against Fineract's `/api/v1/authentication` endpoint at login time
-2. **Loan disbursement** — once an application is `APPROVED`, the LOS creates a loan account in Fineract via `POST /api/v1/loans`
+1. **Staff authentication** — staff credentials are validated against Fineract's `/api/v1/authentication` endpoint at login time.
+2. **Client/product validation** — the selected client, product, and loan templates are read before loan creation.
+3. **Loan lifecycle and recovery** — an `APPROVED` application is coordinated through a durable create/approve/disburse operation and verified against Fineract loan and transaction reads.
 
-Fineract is treated as an external system. The LOS does not share a database with it and does not depend on Fineract for any part of the origination workflow other than these two calls.
+Fineract is treated as an external system. The LOS does not share a database with it. Client,
+staff, role, and loan-product records are provisioned in Fineract; the current LOS adapter does not
+create these fixtures.
 
 == Ports and Adapters
 
@@ -39,11 +42,11 @@ Both integration points follow the same architectural pattern. Domain logic depe
 [source]
 ----
 DisbursementBridgeService
-  └── depends on FineractIntegrationPort (interface)
+  └── depends on FineractLoanApiClient (interface)
             │
      ┌──────┴──────┐
      ▼             ▼
-RealFineractAdapter   MockFineractAdapter
+RestFineractLoanApiClient   MockFineractLoanApiClient
 (production)          (dev / test profiles)
      │
      ▼
@@ -56,7 +59,9 @@ The active adapter is selected via configuration (`los.fineract.mock-enabled`).
 
 == Staff Authentication Integration
 
-Staff credentials are never stored in the LOS. On each staff login request, `FineractCredentialValidationService` forwards the username and password to Fineract's authentication endpoint.
+On each staff login request, `FineractCredentialValidationService` forwards the username and
+password to Fineract's authentication endpoint. LOS-local staff-management records exist separately
+and do not provision or authenticate Fineract staff.
 
 [source]
 ----
@@ -81,7 +86,9 @@ If Fineract authentication fails (wrong credentials, Fineract unavailable), the 
 
 == Loan Disbursement Integration
 
-`DisbursementBridgeService` orchestrates the disbursement flow. It validates prerequisites before making any external call.
+`DisbursementBridgeService` orchestrates the lifecycle through `FineractLoanApiClient` and
+`DisbursementOperationPersistence`. A tenant-scoped operation is claimed and persisted in short
+transactions; no transaction spans a Fineract HTTP call.
 
 [source]
 ----
@@ -93,20 +100,28 @@ Staff → POST /api/v1/loan-applications/{ref}/disburse
   Validate: fineractClientId present on ApplicantProfile
   Validate: fineractLoanProductId present on LoanApplication
         ↓
-  Build FineractLoanCreateRequest from application + profile data
+  Create or retrieve durable operation and stable external ID
         ↓
-  FineractIntegrationPort.createLoan(request)
-        ↓ (RealFineractAdapter)
-  POST {fineractBaseUrl}/api/v1/loans
+  Read product + client/product template; validate approved terms
         ↓
-  Fineract returns { loanId: <id> }
+  Persist validated terms snapshot + request hash
         ↓
-  Record loanId on LoanApplication.fineractLoanId
-  Transition APPROVED → DISBURSED via state machine
-  Save application
+  POST loan create; read back and validate returned loan
+        ↓
+  POST approval; read loan state to confirm
+        ↓
+  POST disbursement
+        ↓
+  Read loan + transaction history; verify exact disbursement
+        ↓
+  Persist operation completion and transition APPROVED → DISBURSED
 ----
 
-The entire flow is transactional. If the Fineract call fails, no status change is committed. The application remains in `APPROVED` and the disbursement can be retried.
+The operation state is `READY`, `IN_PROGRESS`, `RECOVERY_REQUIRED`,
+`OPERATOR_ACTION_REQUIRED`, `FAILED`, or `COMPLETED`. Attempts and outcome events are append-only.
+Uncertain POST outcomes require read-only reconciliation; an expired lease never authorizes a
+financial replay. See link:../workflows/disbursement.adoc[Disbursement Workflow] for state meanings,
+matching criteria, date-policy limitation, and manual recovery guidance.
 
 === Prerequisites for Disbursement
 
@@ -115,13 +130,22 @@ Disbursement requires two Fineract identifiers to be present on the application 
 * `fineractClientId` — the Fineract client record that will own the loan account
 * `fineractLoanProductId` — the Fineract loan product to use for the loan account
 
-These are set during the application intake process and validated before the Fineract call is made.
+These are set during application intake. Before loan creation, the adapter reads the selected product
+and client/product template and validates currency, amount, term, repayment, interest, and strategy
+configuration. Unsupported interest-recalculation and multi-disbursement products fail before any
+loan create request. The LOS does not substitute global financial defaults.
 
 == Error Boundary
 
-All Fineract HTTP failures are caught and wrapped in `FineractIntegrationException`. The global exception handler maps this to `502 Bad Gateway` with error code `FINERACT_ERROR`.
+The adapter classifies upstream status and transport failures in `FineractIntegrationException`.
+Public LOS errors use safe messages and appropriate LOS status mapping; raw upstream response bodies,
+credentials, tokens, and applicant data are not exposed. Timeouts, connection loss, malformed success
+responses, and server errors around a financial POST are treated as potentially ambiguous and require
+reconciliation rather than blind retry.
 
-This keeps Fineract-specific error details (HTTP status codes, Fineract error responses) from leaking into the LOS API surface. The LOS API always returns its own consistent error format.
+Safe classifications and correlation identifiers are retained for operations diagnostics. No
+configured Fineract instance has been used to verify external-ID lookup or version-specific response
+shapes; those capabilities remain target-version dependencies.
 
 == Further Reading
 

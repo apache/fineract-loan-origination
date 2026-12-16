@@ -23,167 +23,91 @@ under the License.
 
 toc::[]
 
-== Overview
+== Scope and status
 
-The LOS applies defense-in-depth: multiple independent controls each reduce a class of risk. No single control is relied upon exclusively. This document describes each layer, its current status, and where to find implementation detail.
+This page describes the current checked-in LOS controls. It is not a certification or a claim that
+the application is ready for production. The deployment must still supply and verify its identity,
+Fineract version, TLS termination, trusted network path, and operational recovery controls.
 
-== Security Layers
+== Authentication and authorization
 
-[cols="2,3,2", options="header"]
-|===
-| Layer | Implementation | Status
+Customer login validates LOS credentials stored in PostgreSQL. New password hashes use Argon2
+through Spring Security's `DelegatingPasswordEncoder`; legacy BCrypt hashes remain verifiable.
+Fineract staff login delegates credential validation to the configured Fineract tenant. Both login
+paths issue short-lived signed LOS JWTs. The staff API also accepts HTTP Basic credentials delegated
+to Fineract; protect this path with TLS and network controls.
 
-| Authentication
-| JWT (customer) + Fineract delegation (staff)
-| Merged
+`JwtAuthFilter` verifies JWT signature and expiry, checks required identity claims, and constructs
+customer or staff principals. Method authorization and workflow-stage checks guard staff actions.
+The Fineract `Super user` role maps to `ROLE_ADMIN` only on the Basic-authentication path. LOS-local
+staff management records do not create Fineract users or roles.
 
-| Authorization
-| Role-based, `@PreAuthorize`, service-layer checks
-| Merged
+See link:authentication.adoc[Authentication] and link:authorization.adoc[Authorization].
 
-| Input validation
-| Bean Validation (`@NotNull`, `@NotBlank`, `@Size`, etc.) on all request DTOs
-| Merged
+== Tenant isolation
 
-| Tenant isolation
-| `tenantId` column on every table, all queries tenant-scoped
-| Merged (header validation pending — see below)
+The signed JWT tenant is authoritative for JWT requests. A supplied
+`X-Fineract-Platform-TenantId` must match; an omitted header is bound from the authenticated
+principal. `TenantBindingFilter` covers controller methods that accept the header. Basic-auth
+Fineract users are bound to the one configured Fineract tenant. Controllers and repositories apply
+tenant scope, and customer access also checks the Fineract client identity. Cucumber and controller
+tests cover same-tenant access, omitted headers, and cross-tenant attempts.
 
-| Rate limiting
-| Bucket4j `RateLimitFilter`, per-IP token buckets
-| **Pending PR review**
+== Input and data exposure
 
-| XSS protection
-| OWASP Java Encoder (`XssSanitizer`) applied at service layer before persistence
-| **Pending PR review**
+Request DTO validation is applied before service processing. API responses use DTOs rather than
+returning JPA entities. Sensitive applicant and financial fields should remain restricted to
+authorized staff workflows and should not be included in logs. `XssSanitizer` exists but is not
+currently called by application services; do not rely on it as an active control. Browser output
+must continue to use Angular's contextual escaping, and any other consumer must encode for its
+output context.
 
-| Security headers
-| Spring Security `headers()` DSL + `StaticHeadersWriter`
-| **Pending PR review**
+== Rate limiting
 
-| CSRF
-| Disabled for `/api/**` — stateless JWT, no session cookies
-| Merged
+`RateLimitFilter` uses in-memory token buckets keyed by the socket peer address: 100 requests per
+minute for authentication and general routes, and 20 per minute for admin routes. It ignores
+caller-supplied forwarded-IP headers because there is no configured trusted-proxy chain. This
+prevents spoofing the rate-limit key, but when deployed behind a proxy, requests may share the
+proxy's peer address and therefore the same bucket. Rate limits are per process and are not
+distributed across replicas.
 
-| Transport security
-| HTTPS required in production — not enforced at application level
-| Configuration only
+== Transport, browser policy, and security headers
 
-| Secrets management
-| Environment variables with safe local defaults
-| Merged
+The LOS-to-Fineract client requires an HTTPS non-local URL in production-like profiles and uses
+normal JVM certificate and hostname validation. Both Fineract HTTP clients disable automatic
+redirect handling and retries. The LOS does not itself terminate inbound TLS; production
+deployments must enforce HTTPS at the application or trusted reverse proxy.
 
-| Dependency security
-| Dependabot, CycloneDX SBOM, Apache RAT
-| Merged
+Spring Security adds HSTS, frame denial, content-type protection, referrer and permissions
+policies, and a CSP. The current CSP and credentialed CORS origins contain local development
+origins and include `unsafe-inline` for scripts/styles. Replace and review these values for the
+deployed frontend/API origins; do not treat the checked-in localhost policy as a production
+configuration.
 
-| Audit logging
-| MDC `correlationId` on every request; state transitions and decisions logged
-| Merged (`tenantId` in MDC pending PR)
-|===
+The API uses stateless authentication. CSRF is disabled for API routes; deployment testing must
+account for the HTTP Basic path and browser credentials, and should avoid exposing it to untrusted
+origins.
 
-== Authentication and Authorization
+== Secrets and startup validation
 
-Authentication is handled by `JwtAuthFilter` and the dual filter chains in `SecurityConfig`. Authorization is enforced by Spring Security method security (`@EnableMethodSecurity`) and by `ApprovalWorkflowService` for workflow-stage role matching.
+The `dev` profile contains local-only defaults. The `test` profile contains non-production test
+values. Production-like `prod`, `production`, and `staging` profiles require explicit database,
+Fineract, and JWT configuration and reject weak or local settings. Provide credentials through a
+secret manager or protected environment; never put real values in source, documentation, logs, or
+test reports. See link:../development/configuration.adoc[Configuration].
 
-Details: link:authentication.adoc[Authentication] and link:authorization.adoc[Authorization].
+== Remaining operational controls
 
-== Input Validation
+The code does not provide distributed rate limiting, JWT revocation/refresh, or an operator API
+for resolving `OPERATOR_ACTION_REQUIRED` disbursement records. The disbursement bridge conservatively
+reconciles uncertain outcomes through reads and does not automatically repeat financial POSTs.
+Production deployment still requires an approved recovery procedure, backups, alerting, retention,
+least-privilege Fineract users, and an authorized disposable environment for real integration
+tests. These controls must be verified in the target environment.
 
-All request DTOs carry Bean Validation annotations. Spring Boot's `@Valid` binding triggers validation before any service code runs. A validation failure returns `400 Bad Request` with a structured error body listing each failing field.
+== Further reading
 
-The DTO classes in `org.apache.fineract.los.dto.request` use annotations including `@NotNull`, `@NotBlank`, `@Min`, `@PositiveOrZero`, and `@Size`. All queries use JPA named parameters — there is no string-concatenated SQL anywhere in the codebase.
-
-== Tenant Isolation
-
-Every entity table carries a `tenant_id` column. Every repository query includes `tenantId` as a WHERE-clause parameter. Services extract `tenantId` from the authenticated principal — never from user-supplied request fields.
-
-**Pending PR (`feature/FINERACT-2442-updates-security`):** `JwtAuthFilter` will additionally validate that the `tenantId` JWT claim matches the `X-Fineract-Platform-TenantId` request header, returning `403 Forbidden` on a mismatch. Until this merges, tenant enforcement relies on the repository layer alone.
-
-== Rate Limiting
-
-**Pending PR (`feature/FINERACT-2442-updates-security`) — not yet in `main`.**
-
-`RateLimitFilter` (Bucket4j + Caffeine) will apply per-IP token buckets:
-
-* `/api/v1/auth/**` — 5 requests per 15 minutes (brute-force protection)
-* `/api/v1/admin/**` — 20 requests per minute
-* All other endpoints — 100 requests per minute
-
-Exceeded limits return `429 Too Many Requests` with a `Retry-After` header.
-
-== XSS Protection
-
-**Pending PR (`feature/FINERACT-2442-updates-security`) — not yet in `main`.**
-
-`XssSanitizer` (OWASP Java Encoder) will be applied at the service layer before persisting user-supplied text fields (comments, names, loan purpose, etc.), using `Encode.forHtml()`. This is a secondary defence — Angular's template engine sanitizes output by default, but encoding on the backend protects against stored XSS if the data is ever consumed by a different client.
-
-== Security Headers
-
-**Pending PR (`feature/FINERACT-2442-updates-security`) — not yet in `main`.**
-
-The PR configures the following headers via Spring Security's `headers()` DSL and `StaticHeadersWriter` on both filter chains:
-
-* `X-Frame-Options: DENY` — prevents clickjacking
-* `Strict-Transport-Security: max-age=31536000; includeSubDomains; preload` — enforces HTTPS
-* `Content-Security-Policy` — restricts resource loading to same origin
-* `Referrer-Policy: strict-origin-when-cross-origin`
-* `Permissions-Policy: geolocation=(), microphone=(), camera=()`
-
-The PR replaces the previously deprecated `permissionsPolicy()` DSL call with `StaticHeadersWriter` (commit `1a3f181`).
-
-== Transport Security
-
-HTTPS is not enforced at the application level. In production, TLS must be terminated either at the application (Spring SSL configuration) or at a reverse proxy or load balancer in front of it. The `Strict-Transport-Security` header (pending PR) will instruct browsers to reject plain HTTP once HTTPS has been established.
-
-== Secrets Management
-
-All sensitive values are provided via environment variables with safe local defaults:
-
-* `JWT_SECRET` — JWT signing key (must be at least 32 characters in any shared environment)
-* `DB_PASSWORD` — PostgreSQL password
-* `FINERACT_USERNAME` / `FINERACT_PASSWORD` — Fineract API credentials
-
-`JwtSecretValidator` verifies the secret meets minimum length at startup and fails fast if not. Secrets are never logged. See link:../development/configuration.adoc[Configuration] for the full variable list.
-
-== Audit Logging
-
-`JwtAuthFilter` places `correlationId` into the SLF4J MDC for every authenticated request. The pending PR adds `tenantId` to MDC as well. Service layer code logs all state machine transitions (from/to state, application ref, actor) and all approval decisions (stage, decision, officer username) at `INFO` level. Authentication failures are logged at `WARN`.
-
-Log output does not include passwords, JWT token strings, or full stack traces.
-
-== Dependency and CI Security
-
-[cols="2,3", options="header"]
-|===
-| Tool | Role
-
-| Dependabot
-| Automated PRs for dependency version updates
-
-| CycloneDX Maven Plugin
-| Generates SBOM at `target/bom.json` on each build
-
-| Apache RAT
-| Verifies Apache license headers on all source files
-
-| CodeQL (GitHub Actions)
-| Static analysis for security vulnerabilities on every push and PR
-
-| Spotless
-| Enforces code formatting, indirectly prevents obfuscated code patterns
-|===
-
-== Not Implemented
-
-* Account lockout after repeated failed login attempts — rate limiting is the only brute-force control (and is pending merge).
-* Token revocation — no blacklist; tokens remain valid until expiration.
-* Refresh tokens.
-* Multi-factor authentication.
-* Distributed rate limiting — current implementation is in-memory per instance (Caffeine cache).
-
-== Further Reading
-
-* link:authentication.adoc[Authentication] — JWT issuance and validation
-* link:authorization.adoc[Authorization] — roles, endpoint access, workflow stage enforcement
-* link:../architecture/system-overview.adoc[System Overview] — system and component boundaries
+* link:authentication.adoc[Authentication]
+* link:authorization.adoc[Authorization]
+* link:../architecture/system-overview.adoc[System Overview]
+* link:../workflows/disbursement.adoc[Disbursement and Recovery]

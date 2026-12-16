@@ -25,7 +25,7 @@ toc::[]
 
 == Overview
 
-The frontend is an Angular 21 single-page application using standalone components and TypeScript. It provides two separate user experiences within the same application: one for customers (loan applicants) and one for staff (loan officers, credit committee, branch managers).
+The frontend is an Angular 22 single-page application using standalone components and TypeScript. It provides two separate user experiences within the same application: one for customers (loan applicants) and one for staff (loan officers, credit committee, branch managers).
 
 == Application Structure
 

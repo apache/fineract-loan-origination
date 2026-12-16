@@ -43,6 +43,15 @@ public class FineractLoanCreateRequest {
   /** Fineract loan product identifier. */
   private final Long productId;
 
+  /** Stable LOS-owned reconciliation key. */
+  private final String externalId;
+
+  private final String currencyCode;
+
+  private final Integer digitsAfterDecimal;
+
+  private final Integer inMultiplesOf;
+
   /** Principal amount requested. */
   private final BigDecimal principal;
 
@@ -63,6 +72,9 @@ public class FineractLoanCreateRequest {
 
   /** Nominal interest rate per repayment period. */
   private final BigDecimal interestRatePerPeriod;
+
+  /** Frequency code for the nominal interest rate. */
+  private final Integer interestRateFrequencyType;
 
   /** Fineract enum code for amortization type. 1=Equal installments, 0=Equal principal payments. */
   private final Integer amortizationType;

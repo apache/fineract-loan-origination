@@ -29,7 +29,11 @@ The LOS uses two authentication modes. Customers authenticate against credential
 
 == Customer Authentication
 
-Customer credentials are stored in the `customer_credentials` table. Passwords are hashed with BCrypt (default strength, configured via `BCryptPasswordEncoder` bean in `SecurityConfig`). LOS never stores or logs plain-text passwords.
+Customer credentials are stored in the `customer_credentials` table. Passwords are hashed with
+Spring Security's `DelegatingPasswordEncoder`, configured to use Argon2 for new hashes and to
+recognize legacy BCrypt hashes. Plain-text customer passwords are not logged. The tenant in a
+login request must match the tenant stored for that username; the request cannot select another
+tenant for an existing account.
 
 The customer login endpoint (`POST /api/v1/auth/login`) accepts a username, password, and tenant identifier. On success it issues a JWT containing the customer identity and returns it to the caller. On failure it returns `401 Unauthorized`.
 
@@ -37,11 +41,19 @@ Customer accounts are created by an admin via `POST /api/v1/admin/customers`. Th
 
 == Staff Authentication
 
-Staff credentials are **not stored in the LOS**. When a staff member logs in via `POST /api/v1/auth/staff/login`, the LOS forwards the credentials to Fineract's `/api/v1/authentication` endpoint using Basic Auth. If Fineract accepts the credentials, the LOS maps the returned Fineract role to a LOS workflow role and issues its own JWT.
+Staff login via `POST /api/v1/auth/staff/login` validates credentials against Fineract's
+`/api/v1/authentication` endpoint using Basic Auth. The request tenant must equal the single
+tenant configured for the LOS-to-Fineract adapter. If Fineract accepts the credentials, the LOS
+maps a returned role to a workflow role and issues a short-lived LOS JWT. The LOS also has a
+`staff_credentials` table used by its staff-management endpoints; those local records do not
+provision Fineract users or roles, and they are not the identity source for Fineract staff login.
 
 This delegation is implemented by `FineractAuthenticationProvider` and `FineractCredentialValidationService`. If Fineract is unavailable or rejects the credentials, the LOS returns `401 Unauthorized`.
 
-The staff filter chain also accepts HTTP Basic Auth directly (for backward compatibility with Fineract tooling), which goes through the same `FineractAuthenticationProvider`.
+The staff filter chain also accepts HTTP Basic Auth directly. It validates against the same
+configured Fineract tenant and maps the Fineract `Super user` role to `ROLE_ADMIN`; other valid
+Fineract identities receive `ROLE_STAFF` plus their returned permissions. This direct Basic Auth
+path should only be exposed over TLS.
 
 === Role Mapping
 
@@ -113,26 +125,28 @@ los:
 
 1. Extract the `Bearer` token from the `Authorization` header. If absent, pass through (unauthenticated).
 2. Call `JwtService.validateAndExtract()` — verifies the HMAC signature and expiration. Throws `InvalidJwtException` on failure.
-3. Extract claims: `sub`, `clientId`, `tenantId`, `role`, `userType`, `correlationId`.
-4. Place `correlationId` (and `tenantId`, pending PR review — see below) into MDC.
+3. Extract claims: `sub`, `clientId`, `tenantId`, `losRole`, `userType`, `correlationId`.
+4. Place `correlationId` and `tenantId` into MDC for request tracing.
 5. For staff JWTs: build a `UsernamePasswordAuthenticationToken` with the role authority from the claim.
 6. For customer JWTs: build a `CustomerPrincipal` (carries `clientId`) and set `ROLE_CUSTOMER` authority.
 7. Set the authentication on the `SecurityContextHolder`.
 
 On `InvalidJwtException`, the filter clears the context and returns `401 Unauthorized`. The downstream Spring Security chain then enforces authorization based on the populated context.
 
-=== Pending: Tenant Header Validation
+=== Tenant Binding
 
-**In review (PR `feature/FINERACT-2442-updates-security`) — not yet merged into `main`.**
-
-The PR adds a tenant mismatch check to `JwtAuthFilter`: after extracting `tenantId` from the JWT, it compares it against the `X-Fineract-Platform-TenantId` request header. A mismatch returns `403 Forbidden` immediately. It also adds `tenantId` to the MDC alongside `correlationId`. Once merged, this closes the cross-tenant spoofing vector.
+For JWT-authenticated requests, `JwtAuthFilter` rejects a supplied
+`X-Fineract-Platform-TenantId` that differs from the signed tenant claim and binds the claim to
+the request when the header is omitted. `TenantBindingFilter` applies the same identity binding to
+legacy controller signatures. Customer and staff service queries are scoped to that tenant.
+Fineract Basic-authenticated callers are scoped to the single tenant configured for the adapter.
 
 == Filter Chains
 
 `SecurityConfig` defines two ordered filter chains:
 
 * **Order 1** — matches `/api/v1/customer/**`. JWT-only, no Basic Auth.
-* **Order 2** — matches all other paths. Accepts JWT or Basic Auth (via `FineractAuthenticationProvider`). Public paths (`/api/v1/auth/**`, `/actuator/health`, `/actuator/info`, Swagger) are permitted without authentication.
+* **Order 2** — matches all other paths. Accepts JWT or Basic Auth (via `FineractAuthenticationProvider`). Public paths (`/api/v1/auth/**`, `/actuator/health`, `/actuator/info`, Swagger) are permitted without authentication. Admin routes still require `ROLE_ADMIN`; filter-chain fallback authentication does not grant admin permission.
 
 Both chains are stateless (`STATELESS` session policy). CSRF is disabled for all `/api/**` paths since no session cookies are used.
 
