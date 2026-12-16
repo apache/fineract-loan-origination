@@ -20,6 +20,11 @@ spring:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/los_db}
     username: ${DB_USERNAME:postgres}
     password: ${DB_PASSWORD:development-only-value}
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true
 los:
   deployment:
     environment: development
@@ -31,3 +36,15 @@ los:
     tenant-header-name: ${FINERACT_TENANT_HEADER_NAME:Fineract-Platform-TenantId}
     username: ${FINERACT_USERNAME:mifos}
     password: ${FINERACT_PASSWORD:password}
+  web-security:
+    allowed-origins:
+      - http://localhost:4200
+      - http://localhost:4201
+      - http://localhost:60506
+      - http://localhost:49954
+    csp-connect-origins:
+      - http://localhost:8082
+      - https://localhost:8082
+    allow-credentials: true
+    csrf-cookie-secure: false
+    csrf-cookie-same-site: Lax

@@ -63,8 +63,13 @@ public class CustomerAuthSteps {
 
   @When("the customer logs in with username {string} and password {string}")
   public void theCustomerLogsIn(String username, String password) {
+    final Response csrfResponse = RestAssured.given().get("/api/v1/auth/csrf");
+    final String csrfHeader = csrfResponse.jsonPath().getString("headerName");
+    final String csrfToken = csrfResponse.jsonPath().getString("token");
     response =
         RestAssured.given()
+            .cookie("XSRF-TOKEN", csrfResponse.getCookie("XSRF-TOKEN"))
+            .header(csrfHeader, csrfToken)
             .contentType("application/json")
             .body(
                 """

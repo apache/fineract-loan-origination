@@ -55,6 +55,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
     properties = {
       "los.deployment.environment=test",
       "los.fineract.mock-enabled=true",
+      "los.fineract.tenant-id=default",
       "los.workflow.stages[0]=LOAN_OFFICER",
       "los.workflow.stages[1]=CREDIT_COMMITTEE",
       "los.workflow.stages[2]=BRANCH_MANAGER",
@@ -190,7 +191,8 @@ class LoanApplicationSecurityIT {
   void fineractBasicAuthenticationCanAccessStaffIdentity() {
     final FineractAuthResponse fineractResponse = new FineractAuthResponse();
     fineractResponse.setAuthenticated(true);
-    fineractResponse.setPermissions(List.of("ROLE_LOAN_OFFICER"));
+    fineractResponse.setRoles(List.of(fineractRole("loan_officer")));
+    fineractResponse.setPermissions(List.of("READ_LOAN"));
     when(fineractCredentialValidationService.validate("security-test-basic", "test-password"))
         .thenReturn(fineractResponse);
 
@@ -205,6 +207,136 @@ class LoanApplicationSecurityIT {
     Assertions.assertEquals(200, response.statusCode());
     assertThat(response.jsonPath().getString("username")).isEqualTo("security-test-basic");
     assertThat(response.jsonPath().getString("losRole")).isEqualTo("LOAN_OFFICER");
+  }
+
+  @Test
+  @DisplayName("Fineract Basic Auth without an exact LOS role mapping is denied staff reads")
+  void fineractBasicAuthenticationWithoutMappedRoleIsDenied() {
+    final FineractAuthResponse fineractResponse = new FineractAuthResponse();
+    fineractResponse.setAuthenticated(true);
+    fineractResponse.setRoles(List.of(fineractRole("Data Entry")));
+    fineractResponse.setPermissions(List.of("READ_LOAN", "ROLE_STAFF"));
+    when(fineractCredentialValidationService.validate("unmapped-basic", "test-password"))
+        .thenReturn(fineractResponse);
+
+    final Response response = basicGet("unmapped-basic", "/api/v1/loan-applications");
+
+    Assertions.assertEquals(403, response.statusCode());
+  }
+
+  @Test
+  @DisplayName("Fineract permission codes do not grant LOS workflow authority")
+  void unrelatedFineractPermissionIsNotWorkflowAuthority() {
+    final FineractAuthResponse fineractResponse = new FineractAuthResponse();
+    fineractResponse.setAuthenticated(true);
+    fineractResponse.setPermissions(List.of("READ_LOAN", "CREATE_CLIENT"));
+    when(fineractCredentialValidationService.validate("permission-only", "test-password"))
+        .thenReturn(fineractResponse);
+
+    Assertions.assertEquals(
+        403, basicGet("permission-only", "/api/v1/loan-applications").statusCode());
+  }
+
+  @Test
+  @DisplayName("Only the exact Fineract Super user role grants LOS administrator authority")
+  void fineractSuperUserMapsToAdminWithoutOrdinaryStaffAuthority() {
+    final FineractAuthResponse fineractResponse = new FineractAuthResponse();
+    fineractResponse.setAuthenticated(true);
+    fineractResponse.setRoles(List.of(fineractRole("Super user")));
+    fineractResponse.setPermissions(List.of("READ_LOAN", "ROLE_STAFF"));
+    when(fineractCredentialValidationService.validate("security-test-admin", "test-password"))
+        .thenReturn(fineractResponse);
+
+    final Response adminResponse =
+        given()
+            .port(port)
+            .auth()
+            .preemptive()
+            .basic("security-test-admin", "test-password")
+            .header(TENANT_HEADER, TENANT_ID)
+            .queryParam("tenantId", TENANT_ID)
+            .get("/api/v1/admin/staff");
+    final Response staffResponse =
+        given()
+            .port(port)
+            .auth()
+            .preemptive()
+            .basic("security-test-admin", "test-password")
+            .get("/api/v1/staff/me");
+
+    Assertions.assertEquals(200, adminResponse.statusCode());
+    Assertions.assertEquals(403, staffResponse.statusCode());
+  }
+
+  @Test
+  @DisplayName("Basic Auth cannot override its configured tenant")
+  void fineractBasicAuthenticationCannotSelectAnotherTenant() {
+    final FineractAuthResponse fineractResponse = new FineractAuthResponse();
+    fineractResponse.setAuthenticated(true);
+    fineractResponse.setRoles(List.of(fineractRole("loan_officer")));
+    when(fineractCredentialValidationService.validate("tenant-bound-basic", "test-password"))
+        .thenReturn(fineractResponse);
+
+    final Response response =
+        given()
+            .port(port)
+            .auth()
+            .preemptive()
+            .basic("tenant-bound-basic", "test-password")
+            .header(TENANT_HEADER, "tenant-b")
+            .get("/api/v1/loan-applications");
+
+    Assertions.assertEquals(403, response.statusCode());
+  }
+
+  @Test
+  @DisplayName("Basic Auth disbursement POST requires a CSRF token even when bodyless")
+  void basicAuthDisbursementPostRequiresCsrfToken() {
+    final FineractAuthResponse fineractResponse = new FineractAuthResponse();
+    fineractResponse.setAuthenticated(true);
+    fineractResponse.setRoles(List.of(fineractRole("loan_officer")));
+    when(fineractCredentialValidationService.validate("csrf-staff", "test-password"))
+        .thenReturn(fineractResponse);
+    final String path = "/api/v1/loan-applications/" + applicationRef + "/disburse";
+
+    final Response missingToken =
+        given()
+            .port(port)
+            .auth()
+            .preemptive()
+            .basic("csrf-staff", "test-password")
+            .header(TENANT_HEADER, TENANT_ID)
+            .post(path);
+    assertThat(missingToken.statusCode()).isIn(401, 403);
+
+    final Response tokenResponse =
+        given()
+            .port(port)
+            .auth()
+            .preemptive()
+            .basic("csrf-staff", "test-password")
+            .get("/api/v1/auth/csrf");
+    Assertions.assertEquals(200, tokenResponse.statusCode());
+    final String csrfCookie = tokenResponse.getCookie("XSRF-TOKEN");
+    final String csrfHeader = tokenResponse.jsonPath().getString("headerName");
+    final String csrfToken = tokenResponse.jsonPath().getString("token");
+    assertThat(csrfToken).isNotBlank();
+    assertThat(csrfCookie).isEqualTo(csrfToken);
+    assertThat(csrfHeader).isEqualTo("X-XSRF-TOKEN");
+
+    final Response withToken =
+        given()
+            .port(port)
+            .auth()
+            .preemptive()
+            .basic("csrf-staff", "test-password")
+            .header(TENANT_HEADER, TENANT_ID)
+            .cookie("XSRF-TOKEN", csrfToken)
+            .header(csrfHeader, csrfToken)
+            .post(path);
+    assertThat(withToken.statusCode())
+        .withFailMessage("CSRF-protected disbursement response: %s", withToken.getBody().asString())
+        .isEqualTo(409);
   }
 
   @Test
@@ -324,6 +456,22 @@ class LoanApplicationSecurityIT {
 
   private String staffToken() {
     return jwtService.generateStaffToken("security-test-staff", TENANT_ID, "ROLE_LOAN_OFFICER");
+  }
+
+  private static FineractAuthResponse.FineractRole fineractRole(final String name) {
+    final FineractAuthResponse.FineractRole role = new FineractAuthResponse.FineractRole();
+    role.setName(name);
+    return role;
+  }
+
+  private Response basicGet(final String username, final String path) {
+    return given()
+        .port(port)
+        .auth()
+        .preemptive()
+        .basic(username, "test-password")
+        .header(TENANT_HEADER, TENANT_ID)
+        .get(path);
   }
 
   private Response get(String path, String token) {

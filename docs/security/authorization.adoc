@@ -56,7 +56,9 @@ Authorization is role-based. Each authenticated user has exactly one role, extra
 
 Staff roles are derived from Fineract role names at login time (see link:authentication.adoc[Authentication]).
 
-`ROLE_STAFF` is additionally granted to all staff principals by `FineractAuthenticationProvider` as a broad authority, allowing the security filter chain to match staff endpoints with a single rule.
+`ROLE_STAFF` is granted only to identities that have an exact configured Fineract role mapping.
+Fineract permission codes do not create LOS authorities. The exact Fineract `Super user` role is
+mapped to `ROLE_ADMIN`; customer-linked Fineract identities are excluded from both staff mappings.
 
 == Endpoint Access
 
@@ -66,7 +68,10 @@ Protected by the Order 1 filter chain — any authenticated request to this pref
 
 === Staff endpoints (`/api/v1/loan-applications/**`)
 
-Require `ROLE_STAFF` (any staff role). Staff can read all applications within their tenant. Write operations (start-review, approval decisions, disbursement) have further role checks enforced at the service layer.
+Require `ROLE_STAFF` (a configured LOS workflow role). Staff can read applications within their
+bound tenant. Approval decisions are restricted to the matching workflow stage. Browser Basic Auth
+mutations also require the CSRF token from `GET /api/v1/auth/csrf`; bearer JWT requests remain
+stateless and use the Authorization header.
 
 === Admin endpoints (`/api/v1/admin/**`)
 

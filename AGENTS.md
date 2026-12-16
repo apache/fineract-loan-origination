@@ -180,7 +180,7 @@ These rules hold the design together. Change one only after maintainers agree.
   google-java-format; run Spotless instead of formatting by hand.
 - **Database:** every schema change is a new Flyway migration, `V<n>__<description>.sql`. Never
   edit a migration that has been merged. The legacy staff credentials migration uses version 8.1
-  to resolve the duplicate V8 version; the next unused version is currently `V11`. Flyway owns
+  to resolve the duplicate V8 version; the next unused version is currently `V20`. Flyway owns
   schema changes and Hibernate uses `ddl-auto: validate`. Existing Hibernate-created databases
   need the documented, explicit Flyway baseline adoption in `docs/development/configuration.adoc`.
 - **License headers:** every new file RAT scans (Java, TypeScript, HTML, SCSS, SQL, YAML,

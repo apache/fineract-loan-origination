@@ -24,6 +24,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -32,14 +33,17 @@ import org.apache.fineract.los.bridge.FineractClientProperties;
 import org.apache.fineract.los.crypto.PayloadDecryptionService;
 import org.apache.fineract.los.domain.CustomerCredential;
 import org.apache.fineract.los.repository.CustomerCredentialRepository;
+import org.apache.fineract.los.security.FineractRoleResolver;
 import org.apache.fineract.los.security.JwtService;
 import org.apache.fineract.los.service.FineractCredentialValidationService;
-import org.apache.fineract.los.workflow.ApprovalWorkflowProperties;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.web.csrf.CsrfToken;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -56,7 +60,7 @@ public class AuthController {
   private final JwtService jwtService;
   private final FineractCredentialValidationService fineractValidationService;
   private final FineractClientProperties fineractClientProperties;
-  private final ApprovalWorkflowProperties workflowProperties;
+  private final FineractRoleResolver fineractRoleResolver;
   private final PayloadDecryptionService payloadDecryptionService;
   private final jakarta.validation.Validator validator;
 
@@ -98,10 +102,20 @@ public class AuthController {
       String userType,
       int expiresInMinutes) {}
 
+  public record CsrfTokenResponse(String headerName, String token) {}
+
   /** Encrypted envelope — wrappedKey + ciphertext replace the plaintext fields. */
   public record EncryptedLoginRequest(@NotBlank String wrappedKey, @NotBlank String ciphertext) {}
 
   // ── Encrypted login endpoints ────────────────────────────────────────────
+
+  @GetMapping("/csrf")
+  public ResponseEntity<CsrfTokenResponse> csrfToken(
+      @RequestAttribute(name = "_csrf") final CsrfToken csrfToken) {
+    return ResponseEntity.ok()
+        .header(HttpHeaders.CACHE_CONTROL, "no-store")
+        .body(new CsrfTokenResponse(csrfToken.getHeaderName(), csrfToken.getToken()));
+  }
 
   /**
    * Customer login via encrypted payload. Angular encrypts {@code LoginRequest} JSON with AES-GCM
@@ -242,8 +256,6 @@ public class AuthController {
         fineractResponse.getRoles(),
         fineractResponse.getPermissions());
 
-    log.debug("Available role mappings: {}", workflowProperties.getRoleMapping());
-
     // Prevent customer users from logging in as staff
     if (fineractResponse.getClientId() != null) {
       log.warn(
@@ -256,34 +268,21 @@ public class AuthController {
                   null, request.username(), null, null, request.tenantId(), null, 0));
     }
 
-    // Map Fineract roles to LOS workflow role
-    String losRole = null;
-
-    // First, try to map from role names
-    if (fineractResponse.getRoles() != null && !fineractResponse.getRoles().isEmpty()) {
-      for (FineractAuthResponse.FineractRole role : fineractResponse.getRoles()) {
-        final String mappedStage = workflowProperties.stageForFineractRole(role.getName());
-        if (mappedStage != null) {
-          losRole = "ROLE_" + mappedStage;
-          log.debug("Mapped Fineract role [{}] to LOS role [{}]", role.getName(), losRole);
-          break;
-        }
-      }
-    }
-
-    // Fallback: try permissions if no role mapping found
-    if (losRole == null
-        && fineractResponse.getPermissions() != null
-        && !fineractResponse.getPermissions().isEmpty()) {
-      for (String permission : fineractResponse.getPermissions()) {
-        final String mappedStage = workflowProperties.stageForFineractRole(permission);
-        if (mappedStage != null) {
-          losRole = "ROLE_" + mappedStage;
-          log.debug("Mapped Fineract permission [{}] to LOS role [{}]", permission, losRole);
-          break;
-        }
-      }
-    }
+    // Fineract's permissions are action codes. LOS workflow authorities are derived only from
+    // exact role names explicitly mapped by los.workflow.role-mapping.
+    final List<String> fineractRoleNames =
+        fineractResponse.getRoles() == null
+            ? List.of()
+            : fineractResponse.getRoles().stream()
+                .filter(java.util.Objects::nonNull)
+                .map(FineractAuthResponse.FineractRole::getName)
+                .filter(java.util.Objects::nonNull)
+                .toList();
+    final String losRole =
+        fineractRoleResolver
+            .resolve(fineractRoleNames)
+            .map(role -> "ROLE_" + role.name())
+            .orElse(null);
 
     if (losRole == null) {
       log.warn(

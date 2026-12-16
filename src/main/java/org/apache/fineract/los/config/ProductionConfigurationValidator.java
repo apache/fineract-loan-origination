@@ -20,6 +20,7 @@
 package org.apache.fineract.los.config;
 
 import java.net.URI;
+import java.time.ZoneId;
 import java.util.Arrays;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.los.bridge.FineractClientProperties;
@@ -36,6 +37,7 @@ public class ProductionConfigurationValidator {
   private final Environment environment;
   private final FineractClientProperties fineract;
   private final JwtProperties jwt;
+  private final WebSecurityProperties webSecurity;
 
   @jakarta.annotation.PostConstruct
   public void validate() {
@@ -54,12 +56,14 @@ public class ProductionConfigurationValidator {
       throw new IllegalStateException(
           "Development/test and production profiles cannot be combined.");
     }
-    if (development) {
-      return;
-    }
-    if (!productionLike) {
+    if (!development && !productionLike) {
       throw new IllegalStateException(
           "Activate the dev or test profile, or provide an explicit production/prod/staging profile.");
+    }
+    if (development) {
+      webSecurity.validate(false);
+      validateBusinessTimeZone();
+      return;
     }
     for (String key :
         new String[] {
@@ -71,12 +75,18 @@ public class ProductionConfigurationValidator {
           "los.fineract.tenant-id",
           "los.fineract.tenant-header-name",
           "los.fineract.username",
-          "los.fineract.password"
+          "los.fineract.password",
+          "LOS_CORS_ALLOWED_ORIGINS",
+          "LOS_CSP_CONNECT_ORIGINS",
+          "LOS_CSRF_COOKIE_SAME_SITE",
+          "LOS_BUSINESS_TIME_ZONE"
         }) {
       if (!StringUtils.hasText(environment.getProperty(key))) {
         throw new IllegalStateException("Missing required production configuration: " + key);
       }
     }
+    webSecurity.validate(true);
+    validateBusinessTimeZone();
     if (!StringUtils.hasText(jwt.getSecret()) || jwt.getSecret().length() < 32) {
       throw new IllegalStateException(
           "Production requires a JWT signing secret of at least 32 characters.");
@@ -98,6 +108,19 @@ public class ProductionConfigurationValidator {
     if (fineract.isMockEnabled()) {
       throw new IllegalStateException(
           "The Fineract mock adapter cannot be enabled outside dev/test.");
+    }
+    if (Boolean.parseBoolean(environment.getProperty("springdoc.api-docs.enabled", "false"))
+        || Boolean.parseBoolean(environment.getProperty("springdoc.swagger-ui.enabled", "false"))) {
+      throw new IllegalStateException(
+          "Swagger and OpenAPI must be disabled in production-like profiles.");
+    }
+  }
+
+  private void validateBusinessTimeZone() {
+    try {
+      ZoneId.of(environment.getProperty("los.business-time-zone", "UTC"));
+    } catch (RuntimeException invalidZone) {
+      throw new IllegalStateException("LOS business time zone must be a valid IANA zone ID.");
     }
   }
 }

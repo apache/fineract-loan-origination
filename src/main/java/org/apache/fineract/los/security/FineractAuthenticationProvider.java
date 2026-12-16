@@ -18,9 +18,7 @@
  */
 package org.apache.fineract.los.security;
 
-import java.util.ArrayList;
 import java.util.List;
-import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.apache.fineract.los.api.dto.response.FineractAuthResponse;
 import org.apache.fineract.los.service.FineractCredentialValidationService;
@@ -37,6 +35,7 @@ import org.springframework.stereotype.Component;
 public class FineractAuthenticationProvider implements AuthenticationProvider {
 
   private final FineractCredentialValidationService validationService;
+  private final FineractRoleResolver roleResolver;
 
   @Override
   public Authentication authenticate(Authentication authentication) throws AuthenticationException {
@@ -46,30 +45,35 @@ public class FineractAuthenticationProvider implements AuthenticationProvider {
 
     FineractAuthResponse fineractResponse = validationService.validate(username, password);
 
-    if (fineractResponse == null) {
+    if (fineractResponse == null || !fineractResponse.isAuthenticated()) {
       throw new BadCredentialsException("Invalid Fineract credentials for user: " + username);
     }
 
-    List<SimpleGrantedAuthority> authorities =
-        fineractResponse.getPermissions() == null
-            ? new ArrayList<>()
-            : fineractResponse.getPermissions().stream()
-                .map(SimpleGrantedAuthority::new)
-                .collect(Collectors.toCollection(ArrayList::new));
+    final List<SimpleGrantedAuthority> authorities = new java.util.ArrayList<>();
+    final List<FineractAuthResponse.FineractRole> roles =
+        fineractResponse.getRoles() == null
+            ? List.of()
+            : fineractResponse.getRoles().stream().filter(java.util.Objects::nonNull).toList();
 
-    // Map Fineract "Super user" role to ROLE_ADMIN
-    if (fineractResponse.getRoles() != null) {
-      for (FineractAuthResponse.FineractRole role : fineractResponse.getRoles()) {
-        if ("Super user".equals(role.getName())) {
-          authorities.add(new SimpleGrantedAuthority("ROLE_ADMIN"));
-          break;
-        }
+    // Fineract permissions are permission codes, not LOS workflow roles. Only map the exact
+    // authenticated role names configured for the LOS workflow. A Fineract-linked client is not
+    // a staff identity even if it has permissions in the authentication response.
+    if (fineractResponse.getClientId() == null) {
+      if (roles.stream().anyMatch(role -> "Super user".equals(role.getName()))) {
+        authorities.add(new SimpleGrantedAuthority("ROLE_ADMIN"));
       }
-    }
-
-    // Ensure ROLE_STAFF is always present for Fineract-authenticated users
-    if (authorities.stream().noneMatch(a -> a.getAuthority().equals("ROLE_STAFF"))) {
-      authorities.add(new SimpleGrantedAuthority("ROLE_STAFF"));
+      final List<String> roleNames =
+          roles.stream()
+              .map(FineractAuthResponse.FineractRole::getName)
+              .filter(java.util.Objects::nonNull)
+              .toList();
+      roleResolver
+          .resolve(roleNames)
+          .ifPresent(
+              losRole -> {
+                authorities.add(new SimpleGrantedAuthority("ROLE_" + losRole.name()));
+                authorities.add(new SimpleGrantedAuthority("ROLE_STAFF"));
+              });
     }
 
     // Pass null as credentials — the plaintext password must not persist in the
