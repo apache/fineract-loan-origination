@@ -100,7 +100,8 @@ class LoanApplicationControllerTest {
             creditScoringService,
             approvalStageRepository,
             new ApprovalWorkflowProperties(),
-            jdbcTemplate);
+            jdbcTemplate,
+            java.time.Clock.systemUTC());
     org.mockito.Mockito.lenient()
         .when(jdbcTemplate.queryForObject("SELECT nextval('loan_application_ref_seq')", Long.class))
         .thenReturn(1L);

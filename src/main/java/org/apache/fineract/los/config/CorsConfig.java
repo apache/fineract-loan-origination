@@ -18,35 +18,35 @@
  */
 package org.apache.fineract.los.config;
 
-import java.util.Arrays;
+import java.util.List;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
-import org.springframework.web.filter.CorsFilter;
 
 @Configuration
+@EnableConfigurationProperties(WebSecurityProperties.class)
 public class CorsConfig {
 
   @Bean
-  public CorsFilter corsFilter() {
-    UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
-    CorsConfiguration config = new CorsConfiguration();
-
-    // Allow Back Office UI
-    config.setAllowedOrigins(
-        Arrays.asList(
-            "http://localhost:4200",
-            "http://localhost:60506",
-            "http://localhost:4201",
-            "http://localhost:49954"));
-
-    config.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "DELETE", "OPTIONS"));
-    config.setAllowedHeaders(Arrays.asList("*"));
-    config.setAllowCredentials(true);
+  public CorsConfigurationSource corsConfigurationSource(final WebSecurityProperties properties) {
+    final CorsConfiguration config = new CorsConfiguration();
+    config.setAllowedOrigins(properties.getAllowedOrigins());
+    config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
+    config.setAllowedHeaders(
+        List.of(
+            "Authorization",
+            "Content-Type",
+            "X-Fineract-Platform-TenantId",
+            "X-Correlation-Id",
+            "X-XSRF-TOKEN"));
+    config.setAllowCredentials(properties.isAllowCredentials());
     config.setMaxAge(3600L);
 
+    final UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
     source.registerCorsConfiguration("/**", config);
-    return new CorsFilter(source);
+    return source;
   }
 }

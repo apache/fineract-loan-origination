@@ -19,11 +19,11 @@
 
 package org.apache.fineract.los.config;
 
-import java.util.List;
 import org.apache.fineract.los.bridge.FineractClientProperties;
 import org.apache.fineract.los.security.FineractAuthenticationProvider;
 import org.apache.fineract.los.security.JwtAuthFilter;
 import org.apache.fineract.los.security.JwtService;
+import org.apache.fineract.los.security.LosAccessDeniedHandler;
 import org.apache.fineract.los.security.TenantBindingFilter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -39,32 +39,39 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.authentication.www.BasicAuthenticationFilter;
+import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
+import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
 import org.springframework.security.web.header.writers.StaticHeadersWriter;
-import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.cors.CorsConfigurationSource;
-import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 @Configuration
 @EnableMethodSecurity
 public class SecurityConfig {
 
-  /**
-   * The Angular frontend runs on localhost:4200 and calls the backend on localhost:8082.
-   * connect-src must allow both 'self' (same-origin requests) and the LOS backend origin. In
-   * production, replace the localhost backend URL with the deployed API origin.
-   */
-  private static final String CSP_POLICY =
-      "default-src 'self'; "
-          + "script-src 'self' 'unsafe-inline'; "
-          + "style-src 'self' 'unsafe-inline'; "
-          + "img-src 'self' data: https:; "
-          + "font-src 'self' data:; "
-          + "connect-src 'self' http://localhost:8082 https://localhost:8082; "
-          + "object-src 'none'; "
-          + "frame-ancestors 'none'; "
-          + "base-uri 'self'; "
-          + "form-action 'self'";
+  private static final RequestMatcher BEARER_TOKEN_REQUEST =
+      request -> {
+        final String authorization = request.getHeader("Authorization");
+        return authorization != null
+            && authorization.length() > 7
+            && authorization.regionMatches(true, 0, "Bearer ", 0, 7);
+      };
+
+  static String cspPolicy(final WebSecurityProperties properties) {
+    return "default-src 'self'; "
+        + "script-src 'self' 'unsafe-inline'; "
+        + "style-src 'self' 'unsafe-inline'; "
+        + "img-src 'self' data: https:; "
+        + "font-src 'self' data:; "
+        + "connect-src 'self' "
+        + String.join(" ", properties.getCspConnectOrigins())
+        + "; "
+        + "object-src 'none'; "
+        + "frame-ancestors 'none'; "
+        + "base-uri 'self'; "
+        + "form-action 'self'";
+  }
 
   /**
    * Customer-facing chain (Order 1). Covers customer endpoints only. Authentication is handled via
@@ -79,16 +86,20 @@ public class SecurityConfig {
   SecurityFilterChain jwtSecurityFilterChain(
       final HttpSecurity http,
       final JwtService jwtService,
-      final FineractClientProperties fineractProperties)
+      final FineractClientProperties fineractProperties,
+      final LosAccessDeniedHandler accessDeniedHandler,
+      final CorsConfigurationSource corsConfigurationSource,
+      final WebSecurityProperties webSecurityProperties)
       throws Exception {
 
     http.securityMatcher("/api/v1/customer/**")
-        .cors(cors -> cors.configurationSource(corsConfigurationSource()))
+        .cors(cors -> cors.configurationSource(corsConfigurationSource))
         .authorizeHttpRequests(auth -> auth.anyRequest().hasRole("CUSTOMER"))
         .addFilterBefore(new JwtAuthFilter(jwtService), UsernamePasswordAuthenticationFilter.class)
         .addFilterAfter(new TenantBindingFilter(fineractProperties), JwtAuthFilter.class)
         .csrf(csrf -> csrf.ignoringRequestMatchers("/api/v1/customer/**"))
         .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+        .exceptionHandling(exceptions -> exceptions.accessDeniedHandler(accessDeniedHandler))
         .httpBasic(AbstractHttpConfigurer::disable)
         .formLogin(AbstractHttpConfigurer::disable)
         .headers(
@@ -103,7 +114,8 @@ public class SecurityConfig {
                         hsts ->
                             hsts.includeSubDomains(true).maxAgeInSeconds(31536000).preload(true))
                     // Content Security Policy
-                    .contentSecurityPolicy(csp -> csp.policyDirectives(CSP_POLICY))
+                    .contentSecurityPolicy(
+                        csp -> csp.policyDirectives(cspPolicy(webSecurityProperties)))
                     // Referrer-Policy
                     .referrerPolicy(
                         referrer ->
@@ -134,13 +146,21 @@ public class SecurityConfig {
       final HttpSecurity http,
       final FineractAuthenticationProvider fineractAuthenticationProvider,
       final JwtService jwtService,
-      final FineractClientProperties fineractProperties)
+      final FineractClientProperties fineractProperties,
+      final LosAccessDeniedHandler accessDeniedHandler,
+      final CorsConfigurationSource corsConfigurationSource,
+      final WebSecurityProperties webSecurityProperties)
       throws Exception {
 
-    http.csrf(csrf -> csrf.ignoringRequestMatchers("/api/**"))
-        .cors(cors -> cors.configurationSource(corsConfigurationSource()))
+    http.csrf(
+            csrf ->
+                csrf.csrfTokenRepository(csrfTokenRepository(webSecurityProperties))
+                    .csrfTokenRequestHandler(new CsrfTokenRequestAttributeHandler())
+                    .ignoringRequestMatchers(BEARER_TOKEN_REQUEST))
+        .cors(cors -> cors.configurationSource(corsConfigurationSource))
         .sessionManagement(
             session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+        .exceptionHandling(exceptions -> exceptions.accessDeniedHandler(accessDeniedHandler))
         .authenticationProvider(fineractAuthenticationProvider)
         .addFilterBefore(new JwtAuthFilter(jwtService), UsernamePasswordAuthenticationFilter.class)
         .addFilterAfter(
@@ -158,7 +178,7 @@ public class SecurityConfig {
                     .requestMatchers("/api/v1/loan-applications/**")
                     .hasRole("STAFF")
                     .anyRequest()
-                    .authenticated())
+                    .hasAnyRole("STAFF", "ADMIN"))
         .httpBasic(basic -> basic.realmName("Fineract Loan Origination Service"))
         .formLogin(AbstractHttpConfigurer::disable)
         .headers(
@@ -170,7 +190,8 @@ public class SecurityConfig {
                     .httpStrictTransportSecurity(
                         hsts ->
                             hsts.includeSubDomains(true).maxAgeInSeconds(31536000).preload(true))
-                    .contentSecurityPolicy(csp -> csp.policyDirectives(CSP_POLICY))
+                    .contentSecurityPolicy(
+                        csp -> csp.policyDirectives(cspPolicy(webSecurityProperties)))
                     .referrerPolicy(
                         referrer ->
                             referrer.policy(
@@ -184,24 +205,16 @@ public class SecurityConfig {
     return http.build();
   }
 
-  @Bean
-  CorsConfigurationSource corsConfigurationSource() {
-    final CorsConfiguration configuration = new CorsConfiguration();
-    // localhost:4200 / 4201 = LOS Angular frontend
-    // localhost:60506 / 49954 = Fineract Backoffice UI
-    configuration.setAllowedOrigins(
-        List.of(
-            "http://localhost:4200",
-            "http://localhost:4201",
-            "http://localhost:60506",
-            "http://localhost:49954"));
-    configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-    configuration.setAllowedHeaders(List.of("*"));
-    configuration.setAllowCredentials(true);
-
-    final UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
-    source.registerCorsConfiguration("/**", configuration);
-    return source;
+  private static CookieCsrfTokenRepository csrfTokenRepository(
+      final WebSecurityProperties properties) {
+    final CookieCsrfTokenRepository repository = CookieCsrfTokenRepository.withHttpOnlyFalse();
+    repository.setCookiePath("/");
+    repository.setCookieCustomizer(
+        cookie ->
+            cookie
+                .secure(properties.isCsrfCookieSecure())
+                .sameSite(properties.getCsrfCookieSameSite()));
+    return repository;
   }
 
   /**

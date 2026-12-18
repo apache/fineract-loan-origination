@@ -29,6 +29,23 @@ Backend configuration is in `src/main/resources/application*.yml`. The shared `a
 
 The frontend API base URL is set in `frontend/src/environments/`.
 
+== Browser security and business time
+
+Production-like profiles require exact HTTPS origins in `LOS_CORS_ALLOWED_ORIGINS` and
+`LOS_CSP_CONNECT_ORIGINS`, a `LOS_CSRF_COOKIE_SAME_SITE` value (`Strict`, `Lax`, or `None`), and
+`LOS_BUSINESS_TIME_ZONE` containing a valid IANA zone ID such as `Africa/Nairobi`. Wildcards,
+origins with paths, local origins, and insecure production CSRF cookies fail startup. `SameSite=None`
+requires `LOS_CSRF_COOKIE_SECURE=true`. The production profile also requires
+`LOS_SWAGGER_ENABLED=false`; the shared default disables Swagger and OpenAPI. Development and test
+profiles enable local documentation and set local origins explicitly.
+
+Submission and approval timestamps use the configured business clock. Final approval's date is
+derived from that clock's zone and is sent to Fineract as the approval date. The deployment must
+select the institution's approved zone. This configuration does not define whether an expected or
+actual disbursement date may be backdated or future-dated; that business-date policy remains an
+institutional decision and must be confirmed against the deployed Fineract version before financial
+use.
+
 == Database
 
 [source,yaml]
@@ -49,13 +66,13 @@ When using the provided Docker Compose setup, the database is on port **5433** a
 
 Database schema is managed by **Flyway**. Migrations run automatically on startup from `src/main/resources/db/migration/`; Hibernate validates the resulting schema and does not create or update it.
 
-An empty PostgreSQL 15 database runs migrations V1 through V18. V11 adds tenant-scoped durable Fineract disbursement operations and append-only attempt events; V12 stores the validated terms snapshot and request hashes; V13 persists the disbursement transaction external ID; V14 enforces global uniqueness for that ID; V15 persists structured upstream error codes; V16 adds nullable expected, approval, and verified actual dates without backfilling historical values; V17 adds a shared sequence for concurrent application-reference allocation; V18 records submission timestamps without deriving them from application creation time. The repository and migration integration tests use Testcontainers and require Docker.
+An empty PostgreSQL 15 database runs migrations V1 through V19. V11 adds tenant-scoped durable Fineract disbursement operations and append-only attempt events; V12 stores the validated terms snapshot and request hashes; V13 persists the disbursement transaction external ID; V14 enforces global uniqueness for that ID; V15 persists structured upstream error codes; V16 adds nullable expected, approval, and verified actual dates without backfilling historical values; V17 adds a shared sequence for concurrent application-reference allocation; V18 records submission timestamps without deriving them from application creation time; V19 allows recovery to assign a missing transaction identity only under a live, fenced read-only lease before the disbursement step. Existing null identities are not backfilled. Legacy rows already at or beyond disbursement require operator reconciliation; no new financial POST is authorized by V19.
 
 === Existing databases
 
 Earlier application versions used Hibernate `ddl-auto: create` or `update`, while the Spring Boot 4 Flyway integration module was absent. The documented application startup therefore created or updated tables through Hibernate without recording Flyway history. Adoption of such a database is explicit: back up the database, stop the application, and confirm that `public.flyway_schema_history` does not exist. Check that the existing schema contains the V1–V9 application tables and columns expected by the current entities, including `loan_application.fineract_loan_id`, and check for duplicate non-null `(tenant_id, fineract_loan_id)` values. Resolve any duplicates against Fineract; migration V10 intentionally refuses to rewrite loan references.
 
-For a verified existing schema without Flyway history, set `SPRING_FLYWAY_BASELINE_ON_MIGRATE=true` for one startup. Flyway records baseline version 9, then runs V10 through V18. Baseline adoption does not replay V1–V9 SQL: SQL-only indexes from those migrations are not added, and V8.1's default staff rows are not inserted. This preserves the existing Hibernate-created database's prior behavior; provision any required staff accounts through the normal administrative process. After successful startup, remove the override; the baseline is recorded in the database. Do not use this override on an empty database or a database whose schema has not been checked.
+For a verified existing schema without Flyway history, set `SPRING_FLYWAY_BASELINE_ON_MIGRATE=true` for one startup. Flyway records baseline version 9, then runs V10 through V19. Baseline adoption does not replay V1–V9 SQL: SQL-only indexes from those migrations are not added, and V8.1's default staff rows are not inserted. This preserves the existing Hibernate-created database's prior behavior; provision any required staff accounts through the normal administrative process. After successful startup, remove the override; the baseline is recorded in the database. Do not use this override on an empty database or a database whose schema has not been checked.
 
 If `flyway_schema_history` already exists, do not use the baseline override. Inspect its recorded versions before upgrading. In particular, a recorded V8 entry for `create staff credentials` may fail validation after the file is renumbered to V8.1, while a V8 entry for `add fineract client id` remains the current V8 migration. Such histories require an individually reviewed reconciliation plan; do not run `repair` or alter recorded history blindly.
 

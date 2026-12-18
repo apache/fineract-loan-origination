@@ -25,6 +25,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 import org.apache.fineract.los.domain.ApprovalStage;
@@ -73,7 +76,8 @@ class ApprovalWorkflowServiceTest {
             loanApplicationRepository,
             approvalStageRepository,
             realStateMachine,
-            workflowProperties);
+            workflowProperties,
+            java.time.Clock.systemUTC());
   }
 
   private LoanApplication underReviewApp() {
@@ -101,6 +105,40 @@ class ApprovalWorkflowServiceTest {
   @Nested
   @DisplayName("APPROVE decisions")
   class ApproveDecisions {
+
+    @Test
+    @DisplayName("final approval date follows the explicitly configured business time zone")
+    void finalApprovalDateUsesBusinessClockZone() {
+      final LoanApplication app = underReviewApp();
+      stubLookup(app);
+      when(approvalStageRepository.countByApplicationAndDecision(app, ApprovalDecision.APPROVE))
+          .thenReturn(1L);
+      final Clock businessClock =
+          Clock.fixed(Instant.parse("2027-01-01T01:00:00Z"), ZoneId.of("America/Los_Angeles"));
+      final ApprovalWorkflowService zoneAwareService =
+          new ApprovalWorkflowService(
+              loanApplicationRepository,
+              approvalStageRepository,
+              new LoanOriginationStateMachine(new LoanStateTransitionValidator()),
+              workflowProperties,
+              businessClock);
+      final ApprovalDecisionRequest request =
+          ApprovalDecisionRequest.builder()
+              .decision(ApprovalDecision.APPROVE)
+              .comments("Approved under configured business time zone")
+              .build();
+
+      final ApprovalStage saved =
+          zoneAwareService.recordDecision(
+              app.getApplicationRef(),
+              app.getTenantId(),
+              request,
+              authAs("manager", "BRANCH_MANAGER"));
+
+      assertThat(saved.getDecidedAt().toLocalDate())
+          .isEqualTo(java.time.LocalDate.of(2026, 12, 31));
+      assertThat(app.getApprovedOnDate()).isEqualTo(java.time.LocalDate.of(2026, 12, 31));
+    }
 
     @Test
     @DisplayName("approving stage 1 as LOAN_OFFICER keeps status UNDER_REVIEW")

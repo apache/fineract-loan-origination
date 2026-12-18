@@ -51,9 +51,16 @@ provision Fineract users or roles, and they are not the identity source for Fine
 This delegation is implemented by `FineractAuthenticationProvider` and `FineractCredentialValidationService`. If Fineract is unavailable or rejects the credentials, the LOS returns `401 Unauthorized`.
 
 The staff filter chain also accepts HTTP Basic Auth directly. It validates against the same
-configured Fineract tenant and maps the Fineract `Super user` role to `ROLE_ADMIN`; other valid
-Fineract identities receive `ROLE_STAFF` plus their returned permissions. This direct Basic Auth
-path should only be exposed over TLS.
+configured Fineract tenant. It grants staff access only when an exact Fineract role name maps to a
+LOS role through `los.workflow.role-mapping`; Fineract permission codes do not grant LOS roles.
+Only the exact `Super user` role grants `ROLE_ADMIN`, and a response linked to a Fineract client is
+not accepted as a staff identity. Direct Basic Auth must only be exposed over TLS.
+
+For browser clients using Basic Auth, state-changing requests require a CSRF token. Fetch
+`GET /api/v1/auth/csrf`, retain the `XSRF-TOKEN` cookie, and send the returned token in the named
+header (`X-XSRF-TOKEN`). Bearer JWT requests use the Authorization header and are exempt from CSRF
+token validation. The staff disbursement endpoint is bodyless but remains CSRF-protected for Basic
+Auth callers.
 
 === Role Mapping
 
@@ -69,7 +76,9 @@ los:
       branch_manager: BRANCH_MANAGER
 ----
 
-`FineractRoleResolver` resolves the first matching role from the list returned by Fineract. If no role matches the configured mapping, the login returns `401 Unauthorized`. The three roles (`LOAN_OFFICER`, `CREDIT_COMMITTEE`, `BRANCH_MANAGER`) are defined by the `LosRole` enum and must exactly match the stage names in `los.workflow.stages`.
+`FineractRoleResolver` resolves an exact configured role name from the roles list returned by
+Fineract. If no role matches, staff login returns `403 Forbidden`. The workflow roles are defined
+by the `LosRole` enum and must match the stage names in `los.workflow.stages`.
 
 == JWT
 

@@ -37,7 +37,10 @@ class ProductionConfigurationValidatorTest {
     assertThatCode(
             () ->
                 new ProductionConfigurationValidator(
-                        environment, new FineractClientProperties(), new JwtProperties())
+                        environment,
+                        new FineractClientProperties(),
+                        new JwtProperties(),
+                        localWebSecurityProperties())
                     .validate())
         .doesNotThrowAnyException();
   }
@@ -49,7 +52,10 @@ class ProductionConfigurationValidatorTest {
     assertThatThrownBy(
             () ->
                 new ProductionConfigurationValidator(
-                        environment, validFineractProperties(), strongJwtProperties())
+                        environment,
+                        validFineractProperties(),
+                        strongJwtProperties(),
+                        productionWebSecurityProperties())
                     .validate())
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("spring.datasource.password");
@@ -63,7 +69,11 @@ class ProductionConfigurationValidatorTest {
 
     assertThatThrownBy(
             () ->
-                new ProductionConfigurationValidator(environment, fineract, strongJwtProperties())
+                new ProductionConfigurationValidator(
+                        environment,
+                        fineract,
+                        strongJwtProperties(),
+                        productionWebSecurityProperties())
                     .validate())
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("HTTPS");
@@ -78,10 +88,30 @@ class ProductionConfigurationValidatorTest {
     assertThatThrownBy(
             () ->
                 new ProductionConfigurationValidator(
-                        environment, validFineractProperties(), developmentKey)
+                        environment,
+                        validFineractProperties(),
+                        developmentKey,
+                        productionWebSecurityProperties())
                     .validate())
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("development JWT");
+  }
+
+  @Test
+  void productionRejectsPublicSwaggerConfiguration() {
+    final MockEnvironment environment = productionEnvironment(true);
+    environment.withProperty("springdoc.api-docs.enabled", "true");
+
+    assertThatThrownBy(
+            () ->
+                new ProductionConfigurationValidator(
+                        environment,
+                        validFineractProperties(),
+                        strongJwtProperties(),
+                        productionWebSecurityProperties())
+                    .validate())
+        .isInstanceOf(IllegalStateException.class)
+        .hasMessageContaining("Swagger and OpenAPI must be disabled");
   }
 
   private static MockEnvironment productionEnvironment(final boolean includeDatabasePassword) {
@@ -95,7 +125,14 @@ class ProductionConfigurationValidatorTest {
         .withProperty("los.fineract.tenant-id", "tenant-a")
         .withProperty("los.fineract.tenant-header-name", "Fineract-Platform-TenantId")
         .withProperty("los.fineract.username", "los-service")
-        .withProperty("los.fineract.password", "injected-secret");
+        .withProperty("los.fineract.password", "injected-secret")
+        .withProperty("LOS_CORS_ALLOWED_ORIGINS", "https://los.example.test")
+        .withProperty("LOS_CSP_CONNECT_ORIGINS", "https://api.example.test")
+        .withProperty("LOS_CSRF_COOKIE_SAME_SITE", "Lax")
+        .withProperty("LOS_BUSINESS_TIME_ZONE", "America/New_York")
+        .withProperty("los.business-time-zone", "America/New_York")
+        .withProperty("springdoc.api-docs.enabled", "false")
+        .withProperty("springdoc.swagger-ui.enabled", "false");
     if (includeDatabasePassword) {
       environment.withProperty("spring.datasource.password", "injected-secret");
     }
@@ -116,6 +153,26 @@ class ProductionConfigurationValidatorTest {
   private static JwtProperties strongJwtProperties() {
     final JwtProperties properties = new JwtProperties();
     properties.setSecret("test-only-value-that-is-long-enough-to-pass");
+    return properties;
+  }
+
+  private static WebSecurityProperties localWebSecurityProperties() {
+    final WebSecurityProperties properties = new WebSecurityProperties();
+    properties.setAllowedOrigins(java.util.List.of("http://localhost:4200"));
+    properties.setCspConnectOrigins(java.util.List.of("http://localhost:8082"));
+    properties.setCsrfCookieSecure(false);
+    properties.validate(false);
+    return properties;
+  }
+
+  private static WebSecurityProperties productionWebSecurityProperties() {
+    final WebSecurityProperties properties = new WebSecurityProperties();
+    properties.setAllowedOrigins(java.util.List.of("https://los.example.test"));
+    properties.setCspConnectOrigins(java.util.List.of("https://api.example.test"));
+    properties.setAllowCredentials(true);
+    properties.setCsrfCookieSecure(true);
+    properties.setCsrfCookieSameSite("Lax");
+    properties.validate(true);
     return properties;
   }
 }

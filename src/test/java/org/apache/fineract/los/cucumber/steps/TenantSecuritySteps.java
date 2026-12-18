@@ -21,6 +21,7 @@ package org.apache.fineract.los.cucumber.steps;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
@@ -201,6 +202,7 @@ public class TenantSecuritySteps {
                 post("/api/v1/admin/customers")
                     .header(TENANT_HEADER, trustedTenant)
                     .with(authentication(adminAuthentication()))
+                    .with(csrf())
                     .contentType(MediaType.APPLICATION_JSON)
                     .content(
                         "{\"username\":\"cross-tenant\",\"password\":\"long-enough-password\","
@@ -218,7 +220,10 @@ public class TenantSecuritySteps {
     environment.setActiveProfiles("production");
     try {
       new ProductionConfigurationValidator(
-              environment, new FineractClientProperties(), new JwtProperties())
+              environment,
+              new FineractClientProperties(),
+              new JwtProperties(),
+              new org.apache.fineract.los.config.WebSecurityProperties())
           .validate();
     } catch (IllegalStateException expected) {
       validationFailure = expected.getMessage();

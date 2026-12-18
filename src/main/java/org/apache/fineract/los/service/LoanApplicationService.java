@@ -20,6 +20,8 @@
 package org.apache.fineract.los.service;
 
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.LocalDateTime;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -66,6 +68,7 @@ public class LoanApplicationService {
   private final org.apache.fineract.los.repository.ApprovalStageRepository approvalStageRepository;
   private final org.apache.fineract.los.workflow.ApprovalWorkflowProperties workflowProperties;
   private final JdbcTemplate jdbcTemplate;
+  private final Clock businessClock;
 
   /**
    * Creates a new loan application together with its linked applicant profile, in DRAFT status.
@@ -142,7 +145,7 @@ public class LoanApplicationService {
   public LoanApplication submit(final String applicationRef, final String tenantId) {
     final LoanApplication application = getApplicationOrThrow(applicationRef, tenantId);
     stateMachine.transition(application, LoanApplicationStatus.SUBMITTED);
-    application.setSubmittedAt(java.time.LocalDateTime.now());
+    application.setSubmittedAt(LocalDateTime.now(businessClock));
     return loanApplicationRepository.save(application);
   }
 

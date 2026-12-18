@@ -147,7 +147,12 @@ public class DisbursementBridgeService {
       }
 
       final DisbursementLeaseMode mode = claim(operation, requestOwner);
-      final DisbursementOperation claimed = persistence.find(application.getId(), tenantId);
+      DisbursementOperation claimed = persistence.find(application.getId(), tenantId);
+      if (claimed.getDisbursementTransactionExternalId() == null
+          && claimed.getCurrentStep().ordinal()
+              < DisbursementOperationStep.DISBURSE_LOAN.ordinal()) {
+        claimed = persistence.assignLegacyTransactionExternalId(claimed, requestOwner);
+      }
       final DisbursementOperationAttempt attempt =
           persistence.startAttempt(
               claimed, requestOwner, mode, attemptIntentHash(claimed, mode, application));
@@ -160,6 +165,20 @@ public class DisbursementBridgeService {
           mode,
           claimed.getFencingToken(),
           MDC.get(CorrelationIdFilter.MDC_KEY));
+      if (mode == DisbursementLeaseMode.RECONCILE_ONLY
+          && claimed.getDisbursementTransactionExternalId() == null) {
+        persistence.operatorActionRequired(
+            claimed,
+            requestOwner,
+            attempt,
+            null,
+            DisbursementErrorClassification.UNKNOWN,
+            null,
+            claimed.getFineractLoanId(),
+            null);
+        throw new IllegalStateException(
+            "Legacy disbursement has no transaction identity; operator reconciliation is required.");
+      }
       if (mode == DisbursementLeaseMode.RECONCILE_ONLY) {
         reconcile(claimed, requestOwner, attempt, profile, application);
       } else {

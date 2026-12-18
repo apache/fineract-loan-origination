@@ -27,3 +27,21 @@ los:
     tenant-header-name: ${FINERACT_TENANT_HEADER_NAME:Fineract-Platform-TenantId}
     username: ${FINERACT_USERNAME:test-service}
     password: ${FINERACT_PASSWORD:test-only-password}
+  web-security:
+    allowed-origins:
+      - http://localhost:4200
+      - http://localhost:4201
+      - http://localhost:60506
+      - http://localhost:49954
+    csp-connect-origins:
+      - http://localhost:8082
+      - https://localhost:8082
+    allow-credentials: true
+    csrf-cookie-secure: false
+    csrf-cookie-same-site: Lax
+
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true

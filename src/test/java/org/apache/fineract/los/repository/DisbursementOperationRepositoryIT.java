@@ -133,6 +133,53 @@ class DisbursementOperationRepositoryIT {
   }
 
   @Test
+  void legacyNullTransactionIdentityCanBeAssignedOnlyByFencedPreDisbursementRecovery() {
+    final LoanApplication application = saveApplication("legacy-null-identity");
+    final UUID operationId = insertOperation(application, null);
+    final UUID firstOwner = UUID.randomUUID();
+    assertThat(operationRepository.claimInitialExecution(operationId, "tenant-a", firstOwner, 60))
+        .isEqualTo(1);
+    assertThat(
+            operationRepository.releaseForReconciliation(
+                operationId, "tenant-a", firstOwner, 1, DisbursementOperationStep.VALIDATE_PRODUCT))
+        .isEqualTo(1);
+    final UUID recoveryOwner = UUID.randomUUID();
+    assertThat(
+            operationRepository.claimForReconciliation(
+                operationId,
+                "tenant-a",
+                DisbursementOperationStep.VALIDATE_PRODUCT,
+                recoveryOwner,
+                60))
+        .isEqualTo(1);
+    final DisbursementOperation recovered =
+        operationRepository.findByIdAndTenantId(operationId, "tenant-a").orElseThrow();
+
+    assertThat(
+            operationRepository.assignLegacyTransactionExternalId(
+                operationId,
+                "tenant-a",
+                recoveryOwner,
+                recovered.getFencingToken(),
+                DisbursementOperationStep.VALIDATE_PRODUCT))
+        .isEqualTo(1);
+    assertThat(
+            jdbcTemplate.queryForObject(
+                "SELECT disbursement_transaction_external_id FROM fineract_disbursement_operation WHERE id = ?",
+                String.class,
+                operationId))
+        .isEqualTo("LOS-DISB-" + operationId);
+    assertThat(
+            operationRepository.assignLegacyTransactionExternalId(
+                operationId,
+                "tenant-a",
+                recoveryOwner,
+                recovered.getFencingToken(),
+                DisbursementOperationStep.VALIDATE_PRODUCT))
+        .isZero();
+  }
+
+  @Test
   void competingInitialClaimsHaveExactlyOneWinner() throws Exception {
     final DisbursementOperation operation = saveOperation(saveApplication("claim-race"));
     final CountDownLatch start = new CountDownLatch(1);

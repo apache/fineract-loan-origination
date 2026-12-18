@@ -24,6 +24,7 @@ import { authInterceptor } from './core/interceptors/auth.interceptor';
 import { correlationIdInterceptor } from './core/interceptors/correlation-id.interceptor';
 import { tenantInterceptor } from './core/interceptors/tenant.interceptor';
 import { staffAuthInterceptor } from './core/interceptors/staff-auth.interceptor';
+import { csrfInterceptor } from './core/interceptors/csrf.interceptor';
 
 export const appConfig: ApplicationConfig = {
   providers: [
@@ -37,6 +38,7 @@ export const appConfig: ApplicationConfig = {
         staffAuthInterceptor,
         authInterceptor,
         tenantInterceptor,
+        csrfInterceptor,
       ]),
     ),
   ],

@@ -49,6 +49,11 @@ spring:
 server:
   port: 8082
 
+springdoc:
+  api-docs:
+    enabled: ${LOS_SWAGGER_ENABLED:false}
+  swagger-ui:
+    enabled: ${LOS_SWAGGER_ENABLED:false}
 management:
   endpoints:
     web:
@@ -65,6 +70,7 @@ logging:
 
 los:
 
+  business-time-zone: ${LOS_BUSINESS_TIME_ZONE:UTC}
   deployment:
     # Production is the safe default; non-production must opt in explicitly.
     environment: ${LOS_DEPLOYMENT_ENVIRONMENT:production}
@@ -114,3 +120,9 @@ los:
 
     locale: en
     date-format: "dd MMMM yyyy"
+  web-security:
+    allowed-origins: ${LOS_CORS_ALLOWED_ORIGINS:}
+    csp-connect-origins: ${LOS_CSP_CONNECT_ORIGINS:}
+    allow-credentials: ${LOS_CORS_ALLOW_CREDENTIALS:true}
+    csrf-cookie-secure: ${LOS_CSRF_COOKIE_SECURE:true}
+    csrf-cookie-same-site: ${LOS_CSRF_COOKIE_SAME_SITE:Lax}
