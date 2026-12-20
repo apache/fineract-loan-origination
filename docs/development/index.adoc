@@ -26,4 +26,5 @@ This section covers everything needed to build, run, configure, and contribute t
 * link:setup.adoc[Setup] — Prerequisites, installation steps for Linux/macOS/Windows, database setup, and IDE configuration
 * link:configuration.adoc[Configuration] — All `application.yml` properties, environment variables, and Spring profile reference
 * link:testing.adoc[Testing] — Unit tests, integration tests, Cucumber BDD, test commands, and coverage expectations
+* link:local-fineract-testing.adoc[Local Fineract Testing] — Safe local client, staff, application, approval, and disbursement walkthrough
 * link:gpg-commit-signing.adoc[GPG Commit Signing] — Key generation, Git configuration, GitHub setup, and troubleshooting

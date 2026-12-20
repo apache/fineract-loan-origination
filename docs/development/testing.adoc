@@ -67,6 +67,8 @@ run Flyway migrations from an empty schema.
   disburse a permanent loan in the target Fineract tenant. Do not run it against production or a
   shared tenant. See link:real-fineract-cucumber.adoc[Real Fineract Cucumber Suite] for the full
   fixture, authorization, and environment requirements.
+* For manual local Fineract client/staff setup and the customer-to-approval workflow, see
+  link:local-fineract-testing.adoc[Local Fineract Testing].
 
 == Frontend checks
 

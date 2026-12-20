@@ -380,7 +380,7 @@ See link:../workflows/approval.adoc[Approval Workflow] for stage sequencing deta
 
 **Requires:** `ROLE_STAFF`
 
-Creates a loan account in Fineract and transitions the application `APPROVED → DISBURSED`. Requires `fineractClientId` and `fineractLoanProductId` to be set on the application. The entire operation is transactional — a Fineract failure rolls back the status change.
+Starts the durable disbursement workflow for an approved application. Requires a linked Fineract client and a validated Fineract loan product. The LOS records operation attempts and calls Fineract outside short database transactions. An uncertain result is reconciled through reads; an ambiguous outcome is not automatically resent. The LOS transitions to `DISBURSED` only after matching remote loan and transaction evidence is verified. A Fineract failure does not imply that an earlier remote write was rolled back.
 
 *Response 200:* `FineractLoanCreateResponse` containing the `fineractLoanId`.
 

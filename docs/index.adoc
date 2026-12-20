@@ -28,6 +28,7 @@ A standalone loan origination service that manages the application lifecycle fro
 * link:security/index.adoc[Security] — Authentication, authorization, and the security model
 * link:api/index.adoc[API] — REST API reference
 * link:development/index.adoc[Development] — Setup, configuration, testing, and contribution workflow
+* link:pre-production-readiness-audit.adoc[Pre-production Readiness Review] — Current proof-of-concept readiness rating and remaining release gates
 * link:adr/ADR-001-external-service.adoc[ADR-001] — External standalone service decision
 * link:adr/ADR-002-state-machine-vs-bpmn.adoc[ADR-002] — State machine vs BPMN decision
 * link:adr/ADR-003-pluggable-scoring.adoc[ADR-003] — Pluggable credit scoring decision

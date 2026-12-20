@@ -1,0 +1,178 @@
+////
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements. See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership. The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License. You may obtain a copy of the License at
+
+http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied. See the License for the
+specific language governing permissions and limitations
+under the License.
+////
+
+= Pre-production Readiness Review
+:toc:
+:toc-placement!:
+
+toc::[]
+
+== Executive assessment
+
+**Verdict: suitable for continued proof-of-concept and controlled local integration testing;
+not ready for production lending.** This is a focused source and documentation review of the
+merged application at `a0206ef621691f1136f05a7c90170ff0ef78aa5e` (PR #226 merge), performed from
+the LOS checkout. The current documentation branch adds the local test guide and corrects two
+stale statements; it does not change application code. No real Fineract instance or financial API
+was contacted.
+
+| Dimension | Rating | Reason |
+|---|---:|---|
+| Demonstrable application workflow | 6/10 | Customer application, configured approval stages, durable Fineract bridge, and remote transaction verification are implemented; a real-target run is still needed. |
+| Security controls in source | 6/10 | Separate customer/staff authentication, tenant checks, role checks, production configuration validation, TLS verification, and Basic Auth CSRF protection exist. Deployment controls and independent penetration testing remain outstanding. |
+| Integration confidence | 3/10 | Mock-backed automated coverage exists; the opt-in real Fineract suite has not been run against an authorized isolated tenant/version. |
+| Operations and recovery | 3/10 | Durable journal, leases, fencing, and conservative reconciliation exist; no operator recovery API, distributed rate limit, or deployment monitoring is provided. |
+| Product completeness for the requested scope | 4/10 | Core origination and disbursement are present. Document upload and notifications are not implemented. KYC/KYS is intentionally excluded from this project scope. |
+
+**Overall project maturity: 5/10. Production readiness: 3/10.** These are practical review ratings,
+not a certification or a claim that each security property has been externally validated.
+
+== Scope and method
+
+Reviewed the merged source and current documentation for authentication and authorization,
+tenant boundaries, CSRF, configuration, API routes, Fineract adapter boundaries, migrations,
+durable disbursement and reconciliation, credit scoring, and visible product surfaces. Relevant
+locations include `src/main/java/org/apache/fineract/los/config/SecurityConfig.java`,
+`src/main/java/org/apache/fineract/los/api/`, `src/main/java/org/apache/fineract/los/bridge/`,
+`src/main/java/org/apache/fineract/los/service/`, `src/main/resources/db/migration/`,
+`docs/security/`, and `docs/workflows/disbursement.adoc`.
+
+This is not a penetration test, a deployment review, a review of Apache Fineract core, or proof of
+compatibility with a specific deployed Fineract release. No live or shared financial environment
+was used. The documented opt-in test requires an explicitly authorized isolated disposable tenant.
+
+== Findings and release gates
+
+=== High: deployed Fineract compatibility and real-write workflow remain unverified
+
+The real-adapter Cucumber suite is opt-in and requires HTTPS, credentials, a tenant, an active
+synthetic client, and a compatible product. The test can create and disburse permanent financial
+records. `docs/development/real-fineract-cucumber.adoc` explicitly warns that version-specific
+external-ID lookup and response fields need verification. No evidence in this review establishes
+the exact deployment target version or records a successful isolated real-instance run.
+
+**Gate:** identify the intended Fineract release/commit, review its API contract, then run the
+opt-in suite only with the isolated local disposable tenant described in
+link:development/real-fineract-cucumber.adoc[Real Fineract Cucumber Suite]. Do not treat mock tests
+as end-to-end proof.
+
+=== High: production operation and unresolved recovery process are incomplete
+
+`docs/workflows/disbursement.adoc` documents a durable operation journal, stable references,
+lease/fencing protections, and read-based reconciliation. It also states that no operator recovery
+endpoint exists and ambiguous operations can require `OPERATOR_ACTION_REQUIRED`. The service does
+not provide distributed rate limiting, JWT revocation/refresh, or operational alerting. These are
+deployment and operational gaps, not evidence that the financial bridge blindly retries.
+
+**Gate:** define and rehearse an audited manual recovery procedure; establish monitoring, paging,
+backups/restore, retention, secret rotation, least-privilege Fineract identities, and rate-limit
+behavior for the actual deployment topology before lending use.
+
+=== High if required by the agreed product scope: document intake is not implemented
+
+`RequiredDocument` and its repository exist, but no document upload service or API path was found;
+`frontend/src/app/layout/main-layout/main-layout.component.ts` disables the Documents navigation
+item. The entity is not evidence of working upload, storage, malware scanning, authorization, or
+retention. This is a product completeness gap, not a claim that a document endpoint is vulnerable.
+
+**Decision:** decide whether document upload is required before community handoff or a separate
+future feature. If implemented, agree storage, access, encryption, scanning, retention, and audit
+requirements first. KYC/KYS was explicitly excluded from the requested scope and is not counted as
+a release blocker here.
+
+=== Medium: repayment history score is not based on remote repayment data
+
+`docs/workflows/credit-scoring.adoc` records that `CreditScoringService` does not populate
+successful or missed repayment counts from Fineract or a bureau. `RepaymentHistoryFactor` therefore
+returns the configured midpoint for every applicant. Staff must not interpret that factor as an
+assessed repayment record.
+
+**Action:** make the limitation explicit in the staff decision process and product description, or
+define and implement a separately reviewed data source and scoring policy.
+
+=== Medium: the system is a proof of concept with environment-dependent security controls
+
+`README.md` describes the project as not production-ready. `docs/security/security-architecture.adoc`
+notes that deployment must replace/review local CSP and credentialed CORS origins, enforce inbound
+HTTPS, and validate cookie attributes. Source-level controls do not establish reverse-proxy,
+identity-provider, secret-manager, network, or database deployment correctness.
+
+**Action:** complete a deployment-specific threat model and security assessment, validate exact
+origins and TLS/proxy behavior, and test account lifecycle and incident response before production.
+
+=== Low: documentation statements corrected in this branch
+
+The merged API guide described the entire disbursement operation as a database transaction whose
+failure rolls back status. The bridge actually performs remote calls outside short local
+transactions and reconciles uncertain writes. The security guide also said CSRF was disabled for
+API routes. `docs/api/rest-api.adoc` and `docs/security/security-architecture.adoc` now describe the
+current behavior: Bearer JWT requests are explicit credentials; Basic-authenticated state-changing
+staff requests use the CSRF cookie/header flow.
+
+== Positive evidence
+
+* `SecurityConfig` defines separate security chains and CSRF behavior; customer application routes
+  are JWT-based while staff Basic Auth writes are protected. Staff/admin controller methods include
+  role guards, and customer application ownership is derived from the authenticated principal.
+* Staff authentication delegates to Fineract and maps returned Fineract role names to configured
+  LOS workflow stages. LOS-local staff management is separate from Fineract users/roles.
+* The disbursement bridge persists operation state and append-only attempts, uses lease ownership
+  and fencing for state advancement, reconciles uncertain writes through reads, and only marks the
+  LOS application `DISBURSED` after matching remote transaction evidence. It does not claim
+  exactly-once delivery.
+* The opt-in real Fineract scenario deliberately simulates lost responses and asserts read-only
+  reconciliation without repeating each financial POST. This is useful code-level coverage, but
+  still needs a safe isolated real-instance run.
+
+These observations are source-level findings, not a guarantee against all vulnerabilities.
+
+== Verification evidence
+
+At the time of the PR #226 merge, the reported backend checks were `./mvnw verify` with 365 unit
+tests, 63 Failsafe integration tests, and one skipped test; `./mvnw apache-rat:check` passed.
+Reported frontend checks were formatting, lint, 70 tests across 10 files, and production build;
+the build emitted an existing staff-sidebar SCSS budget warning. These results are inherited
+verification evidence for the merged PR, not test results generated by this documentation review.
+They do not exercise an actual Fineract service. No live integration test was run during this
+review.
+
+== Prioritized handoff checklist
+
+. Confirm the supported Fineract release and tenant-specific API behavior; run the opt-in test on
+  the disposable local tenant and retain redacted results.
+. Walk through client, staff role/user, LOS customer linking, approval, and one disbursement using
+  link:development/local-fineract-testing.adoc[Manual Local Fineract Testing]. Confirm a safe
+  database/tenant disposal process first.
+. Rehearse reconciliation for lost create, approve, and disburse responses, plus missing,
+  mismatched, duplicate, and reversed transaction evidence. Record an operator runbook before
+  exposing the system to users.
+. Decide whether document upload belongs in this project handoff. If yes, scope and implement it
+  as a separate reviewed feature with storage and security requirements.
+. Validate deployment secrets, exact web origins, inbound TLS, database backups and restore,
+  monitoring, retention, incident handling, and access reviews.
+. Keep KYC/KYS excluded unless maintainers explicitly change the scope through project planning.
+
+== Overall assessment
+
+The repository contains a meaningful, testable origination-to-disbursement proof of concept and
+stronger-than-naive financial recovery safeguards. It is reasonable to hand off for community
+review and controlled local experimentation with synthetic data. It is **not ready for production
+lending**: target-version integration evidence, operational recovery and monitoring, deployment
+security validation, and a decision about document intake remain outstanding. A passing unit or
+mock-backed integration suite cannot close those gates.
