@@ -1,0 +1,342 @@
+////
+Licensed to the Apache Software Foundation (ASF) under one
+or more contributor license agreements. See the NOTICE file
+distributed with this work for additional information
+regarding copyright ownership. The ASF licenses this file
+to you under the Apache License, Version 2.0 (the
+"License"); you may not use this file except in compliance
+with the License. You may obtain a copy of the License at
+
+http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing,
+software distributed under the License is distributed on an
+"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+KIND, either express or implied. See the License for the
+specific language governing permissions and limitations
+under the License.
+////
+
+= Manual Local Fineract Testing
+:toc:
+:toc-placement!:
+
+toc::[]
+
+This guide exercises the LOS with a local, disposable Apache Fineract instance. It uses synthetic
+data and may create a loan that cannot be deleted through the test. Do not use a production or
+shared Fineract tenant. The LOS project is a proof of concept, not production-ready.
+
+== Understand the identities and loan flow
+
+There are three distinct records:
+
+* A **Fineract client** is the borrower record. It has no username or password.
+* A **Fineract staff user** has a username/password and one or more Fineract roles. A mapped role
+  lets that person sign in to the LOS staff portal. The LOS adapter separately uses the
+  `FINERACT_USERNAME` / `FINERACT_PASSWORD` service identity for its loan API calls. They can be
+  the same local test account, but separate least-privilege accounts are preferable.
+* A **LOS customer account** has a LOS username/password linked to an existing Fineract client ID.
+
+For the LOS workflow, create the client and product in Fineract, create a linked LOS customer
+account, submit a LOS application, and approve it in the LOS staff portal. After final LOS approval,
+the LOS disbursement operation creates, approves, and disburses the Fineract loan. Do not manually
+create that Fineract loan first; doing so leaves a separate loan and does not test the LOS bridge.
+
+== Safety and prerequisites
+
+. Start a local or explicitly authorized disposable Fineract deployment. Confirm the tenant can be
+   reset or discarded after testing. Every successful run can leave a permanent disbursed loan.
+. Use synthetic names and non-sensitive values. Do not put credentials in source files, this
+   document, shell scripts, issue comments, logs, or screenshots.
+. Confirm the Fineract local API base and TLS certificate. A standard local setup exposes Swagger
+   at `https://localhost:8443/fineract-provider/swagger-ui/index.html`; use the URL printed by your
+   own Fineract startup if it differs. See the [Apache Fineract README](https://github.com/apache/fineract/blob/develop/README.md).
+. Use Swagger from the running instance as the request-schema authority. Client, user, product,
+   role, and loan validation fields vary by Fineract version and configuration.
+. Configure the JVM trust store to trust the local Fineract certificate. Do not disable TLS
+   certificate or hostname verification.
+. Start the LOS PostgreSQL database from this repository root:
+
+[source,powershell]
+----
+docker compose -f docker/docker-compose.yml up -d los-db
+----
+
+== Fineract fixture setup
+
+Authorize in the local Fineract Swagger UI with a local administrator account and the target tenant
+header. Never use bootstrap credentials outside an isolated local instance. For the LOS customer
+registration call below, use an account the LOS recognizes as `ROLE_ADMIN` (a Fineract `Super user`
+on the Basic Auth path, or a provisioned LOS admin account). Do not use that powerful identity for
+routine staff approvals.
+
+=== Create or identify an office and client
+
+Use the current Swagger operations for `GET /offices` and `POST /clients`. Select an existing office
+and create a synthetic client with the fields required by the local Swagger schema. Save the
+returned client ID. If the created client is pending, activate it through the version-specific
+client activation operation and provide a valid activation date. Verify the client is active.
+
+The corresponding local REST path is:
+
+[source,text]
+----
+POST https://localhost:8443/fineract-provider/api/v1/clients
+----
+
+Do not add LOS login credentials to this request. Fineract clients are not staff users.
+
+=== Identify a compatible loan product
+
+Use `GET /loanproducts` in Swagger. Save the product ID and check its currency, principal limits,
+rounding multiple, term, repayment interval, charges, and disbursement strategy. The LOS supports a
+single disbursement and rejects product features that the approved application cannot represent,
+including multi-disbursement schedules and unsupported interest recalculation settings.
+
+=== Create a dedicated Fineract staff identity
+
+Use the Fineract `roles` and `users` operations in Swagger. Create a least-privilege role and user
+for the local test. The role name must exactly match a key in the active LOS
+`los.workflow.role-mapping`. The checked-in shared configuration currently maps:
+
+[source,yaml]
+----
+loan_officer: LOAN_OFFICER
+branch_manager: BRANCH_MANAGER
+----
+
+These map Fineract role names to LOS workflow stages. Check `application.yml` and any local
+overrides before creating roles. Create a separate user for each approval stage you want to test.
+Assign only the permissions needed for Fineract authentication and the REST operations the LOS
+adapter performs. Verify with the local Swagger UI that the new user can read the selected client,
+product, and loan templates.
+
+Avoid the Fineract Super User for routine staff approval. The LOS-local `/api/v1/admin/staff`
+endpoints do not create Fineract users or roles.
+
+== Configure and start the LOS against Fineract
+
+In PowerShell at the LOS repository root, configure the local non-production profile. Replace the
+tenant, username, and port if your local Fineract differs:
+
+[source,powershell]
+----
+$env:SPRING_PROFILES_ACTIVE = 'dev'
+$env:LOS_DEPLOYMENT_ENVIRONMENT = 'development'
+$env:FINERACT_MOCK_ENABLED = 'false'
+$env:DB_URL = 'jdbc:postgresql://localhost:5433/los_db'
+$env:DB_USERNAME = 'los_user'
+$env:DB_PASSWORD = 'los_password'
+$env:FINERACT_BASE_URL = 'https://localhost:8443'
+$env:FINERACT_TENANT_ID = 'default'
+$env:FINERACT_TENANT_HEADER_NAME = 'Fineract-Platform-TenantId'
+$env:FINERACT_USERNAME = 'local-los-adapter-user'
+$env:LOS_BUSINESS_TIME_ZONE = 'UTC'
+
+$secret = Read-Host 'Local Fineract adapter password' -AsSecureString
+$env:FINERACT_PASSWORD = [System.Net.NetworkCredential]::new('', $secret).Password
+Remove-Variable secret
+
+.\mvnw.cmd spring-boot:run
+----
+
+The adapter normalizes `FINERACT_BASE_URL` by appending
+`/fineract-provider/api/v1`. Do not include credentials in the URL. Check
+`http://localhost:8082/actuator/health` before using the LOS.
+
+In another terminal, start the frontend:
+
+[source,powershell]
+----
+Set-Location frontend
+npm start
+----
+
+Open `http://localhost:4200`.
+
+== Link a LOS customer account to the Fineract client
+
+The endpoint below creates only LOS credentials and a link to the already-created Fineract client.
+It does not create or alter a Fineract client:
+
+[source,text]
+----
+POST http://localhost:8082/api/v1/admin/customers
+Content-Type: application/json
+X-Fineract-Platform-TenantId: default
+
+{
+  "username": "synthetic-customer",
+  "password": "<choose a local test password>",
+  "fineractClientId": <client-id-from-fineract>,
+  "tenantId": "default"
+}
+----
+
+This endpoint requires `ROLE_ADMIN`. For Basic Auth use, first request
+`GET /api/v1/auth/csrf`, retain the `XSRF-TOKEN` cookie, and send the returned token in the named
+header (normally `X-XSRF-TOKEN`) with the POST. CSRF-protected Basic Auth writes need both cookie
+and header. The Fineract Super user maps to `ROLE_ADMIN` for the Basic Auth path. Use only a local,
+isolated administrator for setup; do not save credentials in a command file. `POST
+/api/v1/admin/staff` creates LOS-local staff records only and is not a substitute for the Fineract
+user setup above.
+
+== Test customer application and staff approvals
+
+. Sign into the LOS customer portal with the synthetic LOS customer account.
+. Create an application using the active Fineract product ID, a valid currency/amount/term, and an
+   expected disbursement date accepted by your local business policy. Complete required applicant
+   fields and submit the application.
+. Sign into the staff portal using a Fineract staff account whose returned role name exactly maps
+   to a configured LOS workflow stage.
+. Open the application, start review if required, and record `APPROVE` at each configured stage.
+   The checked-in default stages are `LOAN_OFFICER`, then `BRANCH_MANAGER`; active configuration
+   may differ.
+. After final approval, use the LOS disbursement action once. This is the point where the LOS
+   creates, approves, and disburses the Fineract loan, then reads back remote evidence.
+. Verify the LOS reaches `DISBURSED` only after matching Fineract loan and transaction evidence.
+   Inspect both the Fineract loan and LOS operation/attempt history.
+
+If a request times out or the browser loses its response, do not click disburse repeatedly. Inspect
+the Fineract loan and LOS operation history first. The bridge is designed to reconcile uncertain
+financial writes through reads; it does not provide an exactly-once guarantee.
+
+=== REST request examples
+
+The following examples use `curl.exe` and PowerShell with synthetic values. They assume the admin
+account is authorized to create LOS customer accounts and the local Fineract TLS certificate is
+trusted. Replace IDs and values with those from the disposable fixture. Do not disable certificate
+verification to work around a certificate error.
+
+First obtain a CSRF token and preserve the cookie jar. Supply the Basic Auth username and password
+through a protected local environment or prompt rather than writing them into a shared script:
+
+[source,powershell]
+----
+curl.exe -c .\los-cookies.txt http://localhost:8082/api/v1/auth/csrf
+----
+
+The response contains `headerName` and `token`; use those exact values in the next request. The
+cookie jar carries the matching `XSRF-TOKEN` cookie. This example uses the documented default header
+name:
+
+[source,powershell]
+----
+$csrf = '<token returned by /api/v1/auth/csrf>'
+$adminUser = Read-Host 'LOS admin username'
+$adminPassword = Read-Host 'LOS admin password' -AsSecureString
+$adminCredential = [System.Net.NetworkCredential]::new('', $adminPassword).Password
+
+curl.exe -b .\los-cookies.txt -c .\los-cookies.txt `
+  -u "${adminUser}:${adminCredential}" `
+  -H "X-XSRF-TOKEN: $csrf" `
+  -H 'X-Fineract-Platform-TenantId: default' `
+  -H 'Content-Type: application/json' `
+  -d '{"username":"synthetic-customer","password":"<local-test-password>","fineractClientId":123,"tenantId":"default"}' `
+  http://localhost:8082/api/v1/admin/customers
+
+Remove-Variable adminCredential,adminPassword,adminUser,csrf
+----
+
+For portal API calls, authenticate and pass the returned JWT as a Bearer token. Keep it only in
+the local terminal session:
+
+[source,powershell]
+----
+$customerLogin = '{"username":"synthetic-customer","password":"<local-test-password>","tenantId":"default"}'
+$customerAuth = Invoke-RestMethod -Method Post `
+  -Uri 'http://localhost:8082/api/v1/auth/login' `
+  -ContentType 'application/json' -Body $customerLogin
+$customerToken = $customerAuth.token
+
+$application = @{
+  requestedAmount = 1000
+  currency = 'USD'
+  loanPurpose = 'BUSINESS'
+  tenorMonths = 12
+  expectedDisbursementDate = '2026-12-20'
+  fineractLoanProductId = 1
+  applicant = @{
+    fullName = 'Synthetic Borrower'
+    nationalId = 'LOCAL-TEST-001'
+    monthlyIncome = 2500
+    employmentStatus = 'EMPLOYED'
+    employmentDurationMonths = 24
+    existingLoanObligations = 0
+  }
+} | ConvertTo-Json -Depth 5
+
+$created = Invoke-RestMethod -Method Post `
+  -Uri 'http://localhost:8082/api/v1/customer/loan-applications' `
+  -Headers @{ Authorization = "Bearer $customerToken" } `
+  -ContentType 'application/json' -Body $application
+
+Invoke-RestMethod -Method Post `
+  -Uri "http://localhost:8082/api/v1/customer/loan-applications/$($created.applicationRef)/submit" `
+  -Headers @{ Authorization = "Bearer $customerToken" }
+----
+
+The amount, product, and date are placeholders. Use a date accepted by the active business-date
+rules and product-compatible terms. The create response includes `applicationRef`; use it in staff
+calls. Log in with a Fineract staff user whose role maps to the current approval stage:
+
+[source,powershell]
+----
+$staffLogin = '{"username":"<fineract-staff-user>","password":"<fineract-staff-password>","tenantId":"default"}'
+$staffAuth = Invoke-RestMethod -Method Post `
+  -Uri 'http://localhost:8082/api/v1/auth/staff/login' `
+  -ContentType 'application/json' -Body $staffLogin
+$staffToken = $staffAuth.token
+
+$decision = '{"decision":"APPROVE","comments":"Synthetic local test approval."}'
+Invoke-RestMethod -Method Post `
+  -Uri "http://localhost:8082/api/v1/loan-applications/$($created.applicationRef)/approval-decisions" `
+  -Headers @{ Authorization = "Bearer $staffToken" } `
+  -ContentType 'application/json' -Body $decision
+----
+
+Repeat the approval call with credentials mapped to the next configured stage. After the final
+stage returns the application to `APPROVED`, issue the disbursement request once:
+
+[source,powershell]
+----
+Invoke-RestMethod -Method Post `
+  -Uri "http://localhost:8082/api/v1/loan-applications/$($created.applicationRef)/disburse" `
+  -Headers @{ Authorization = "Bearer $staffToken" }
+----
+
+Then inspect the staff application detail and the corresponding loan and transactions in Fineract
+Swagger. If the response is lost or the result is ambiguous, stop and follow
+link:../workflows/disbursement.adoc[Disbursement and Recovery]; do not replay the POST.
+
+== Endpoint map
+
+Fineract endpoints below are relative to
+`https://localhost:8443/fineract-provider/api/v1`. Confirm operation schemas and command names in
+your local Swagger UI before using them.
+
+| Purpose | Endpoint | Notes |
+|---|---|---|
+| Fineract authentication | `POST /authentication` | Checks Fineract user credentials; does not create a client or user. |
+| Read offices | `GET /offices` | Select a valid office for the fixture. |
+| Create client | `POST /clients` | Creates the borrower client; schema is version-specific. |
+| Activate client | `POST /clients/{id}?command=activate` | Only if client creation leaves it pending; confirm body in Swagger. |
+| Read loan products | `GET /loanproducts` | Select a compatible single-disbursement product. |
+| Create Fineract role/user | `/roles`, `/users` operations | Provision a dedicated staff identity; exact permissions depend on target release. |
+| LOS health | `GET http://localhost:8082/actuator/health` | Confirms local LOS process health. |
+| LOS customer registration | `POST http://localhost:8082/api/v1/admin/customers` | Links a LOS customer login to an existing Fineract client ID. |
+| LOS staff login | `POST http://localhost:8082/api/v1/auth/staff/login` | Body has `username`, `password`, and configured `tenantId`; returns a short-lived LOS JWT. |
+| LOS customer login | `POST http://localhost:8082/api/v1/auth/login` | Uses LOS customer credentials, not Fineract client credentials. |
+| Create application | `POST http://localhost:8082/api/v1/customer/loan-applications` | Authenticated customer creates a LOS application. |
+| Submit application | `POST http://localhost:8082/api/v1/customer/loan-applications/{applicationRef}/submit` | Transitions a draft application to submitted. |
+| Approval decision | `POST http://localhost:8082/api/v1/loan-applications/{applicationRef}/approval-decisions` | Staff JWT; body is `{"decision":"APPROVE","comments":"..."}`. Repeat for configured stages. |
+| Start disbursement | `POST http://localhost:8082/api/v1/loan-applications/{applicationRef}/disburse` | Staff JWT; bodyless. Starts durable create/approve/disburse and verification flow. |
+| Read remote loan | `GET /loans/{loanId}?associations=transactions` | Fineract read used to inspect the final loan and transactions. |
+
+== Optional real-Fineract Cucumber test
+
+The gated suite uses the production REST adapter and creates a permanent Fineract loan. It expects
+an existing active synthetic client and compatible loan product; it does not provision them. Read
+link:real-fineract-cucumber.adoc[Opt-in Real Fineract Cucumber Suite] for the full environment list,
+TLS requirements, and exact command. Run only against an isolated disposable non-production tenant.

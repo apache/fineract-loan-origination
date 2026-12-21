@@ -84,9 +84,12 @@ origins and include `unsafe-inline` for scripts/styles. Replace and review these
 deployed frontend/API origins; do not treat the checked-in localhost policy as a production
 configuration.
 
-The API uses stateless authentication. CSRF is disabled for API routes; deployment testing must
-account for the HTTP Basic path and browser credentials, and should avoid exposing it to untrusted
-origins.
+The API uses stateless authentication. The customer chain accepts JWT Bearer authentication and
+does not use ambient browser credentials. The staff chain requires a CSRF token for state-changing
+requests authenticated with HTTP Basic; requests carrying a Bearer JWT are exempt because the
+credential is explicitly supplied by the caller. Browser clients obtain the cookie/header pair
+from `GET /api/v1/auth/csrf`. CORS is configured separately and is not treated as a CSRF defense.
+Deployment testing must verify the configured exact origins, cookie attributes, and HTTPS behavior.
 
 == Secrets and startup validation
 
