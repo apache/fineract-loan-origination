@@ -46,4 +46,4 @@ jobs:
           persist-credentials: false
 
       - name: ASF Allowlist Check
-        uses: apache/infrastructure-actions/allowlist-check@15a1cda72dd0824f25ec3e15899b4469f1318e09 # main as of 2026-05-22
+        uses: apache/infrastructure-actions/allowlist-check@763a35c7c45a860bc1759de2f657ed1a9c3409cd # main as of 2026-05-22
